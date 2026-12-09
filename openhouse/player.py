@@ -321,7 +321,7 @@ class Player:
 
     async def resume(self, zone_id: int) -> dict:
         sess = self.by_zone.get(zone_id)
-        if not sess:
+        if not sess or sess.state == "idle":   # idle = the source ran out: start the last source again
             last = self.db.get_setting(f"last_source:{zone_id}")
             if not last:
                 raise PlayError("nothing to resume")

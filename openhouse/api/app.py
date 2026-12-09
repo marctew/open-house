@@ -216,7 +216,8 @@ def create_app(settings=None, client=None, verifier=None, start_background: bool
             err(ValueError("members needed"))
         z = ctx.db.zone_by_members(members)
         if not z:
-            names = [(ctx.bridge.devices.get(m) or {}).get("name", m) for m in members]
+            db_names = {r["serial"]: r["name"] for r in ctx.db.all("SELECT serial, name FROM devices")}
+            names = [(ctx.bridge.devices.get(m) or {}).get("name") or db_names.get(m, m) for m in members]
             nm = " + ".join(n.replace(" Echo", "") for n in names)[:50]
             z = ctx.db.upsert_zone(nm, members, saved=False)
         return zone_out(z)

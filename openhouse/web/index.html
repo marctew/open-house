@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#111318">
+  <meta name="color-scheme" content="dark">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>Open House</title>
+  <link rel="icon" href="/static/art.png">
+  <link rel="apple-touch-icon" href="/static/art.png">
+  <link rel="stylesheet" href="/static/style.css">
+  <script type="module" src="/static/app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#view">Skip to content</a>
+  <div id="banner" class="banner" role="alert" hidden></div>
+
+  <div class="shell">
+    <nav class="nav" aria-label="Main">
+      <div class="brand"><span class="brand-dot" aria-hidden="true"></span>Open House</div>
+      <a href="#/home" data-tab="home"><span data-icon="home"></span><span>Home</span></a>
+      <a href="#/library" data-tab="library"><span data-icon="library"></span><span>Library</span></a>
+      <a href="#/radio" data-tab="radio"><span data-icon="radio"></span><span>Radio</span></a>
+      <a href="#/zones" data-tab="zones"><span data-icon="speaker"></span><span>Zones</span></a>
+      <a href="#/settings" data-tab="settings"><span data-icon="gear"></span><span>Settings</span></a>
+      <div class="nav-foot"><span id="conn" class="conn" title="Live updates"></span></div>
+    </nav>
+
+    <main id="view" class="view" tabindex="-1" aria-live="polite"></main>
+  </div>
+
+  <div id="mini" class="mini" hidden></div>
+  <div id="sheet-root"></div>
+  <div id="toasts" class="toasts" aria-live="assertive"></div>
+</body>
+</html>
