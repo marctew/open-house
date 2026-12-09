@@ -66,3 +66,15 @@ ordinary group each, so the groups are a fixed partition. Whole-house sync needs
   or editing Choose speakers via a private API.
 - Catalogue SLU_MODELING still PENDING at 21:20. Amazon now refuses alexapy logins after
   repeated full logins (cookie save bug, now fixed). Wait before retrying.
+- "Device not compatible" for speaker groups in Choose speakers was caused by **Marc's 2nd Echo Dot**
+  (it isn't in Everywhere either, so probably not multi-room capable). With TestGroup = just Gaming Room,
+  Upstairs and Everywhere can be picked.
+- Choose speakers mode **"Only when you say the group name"** doesn't help custom skills:
+  - "open house stream": Gaming Room only
+  - "open house stream on TestGroup": "no device named house" (invocation parse)
+  - "ask house stream to play on TestGroup": Gaming Room only
+  - "ask house stream to play on Upstairs": **"playing music from provider house stream is not supported"**.
+    Naming a speaker group sends the request down the *music provider* path, which custom skills aren't part of.
+  - "play house stream on Upstairs" / "in TestGroup": error beep
+- **So:** a custom skill reaches a group only through Choose speakers = Always. Per-command zone choice
+  needs (a) the music skill route, or (b) rewriting Choose speakers from code before each play.
