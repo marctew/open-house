@@ -1,0 +1,8 @@
+.env
+.venv/
+__pycache__/
+spike/logs/*
+!spike/logs/.gitkeep
+!spike/logs/results.md
+spike/hls/
+*.zip
