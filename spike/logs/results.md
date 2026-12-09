@@ -33,3 +33,10 @@ Date: · Invocation alias that worked: · Catalogue type that uploaded: · Local
 
 Open: why playback goes to the group (only seen since TestGroup existed; maybe a default/preferred
 speaker setting?); behaviour when an Echo is in several groups (Everywhere); start-up offset; drift over time.
+| 4-Echo group (2nd Echo Dot, Bedroom, Gaming Room, Upper Hallway), launched by text command to the 2nd Echo Dot | ✅ **all 4 in sync** (by ear). One stream connection for the whole group. Command → launch 1.1 s → connect 1.8 s → PlaybackStarted 3.6 s |
+| Group player deviceId after membership change | unchanged (same FVAO… id) |
+| `trigger.py stop --device TestGroup` | ✅ PlaybackStopped about 0.7 s later (the Echo left its HTTP connection open) |
+| Server restart mid-play | ❌ Echo reports PlaybackFinished (not Failed), so it doesn't reconnect by itself. Build: watch for the drop and restart from code, or queue a next item |
+
+Notes: Echos now seem limited to one ordinary group each; "Everywhere" still overlaps them.
+Routing model for the build: start the skill on any member → the whole group plays.
