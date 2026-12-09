@@ -551,10 +551,9 @@ def create_app(settings=None, client=None, verifier=None, start_background: bool
 
 
 async def _library_loop(ctx: Ctx) -> None:
-    """Scan on start-up if the library is empty, then nightly at ~03:30."""
+    """Incremental scan on start-up (finishes a scan a restart cut short), then nightly at ~03:30."""
     try:
-        if not store.stats(ctx.db)["tracks"]:
-            await asyncio.to_thread(ctx.indexer.scan)
+        await asyncio.to_thread(ctx.indexer.scan)
         while True:
             now = time.localtime()
             secs = ((3 - now.tm_hour) % 24) * 3600 + (30 - now.tm_min) * 60 - now.tm_sec
