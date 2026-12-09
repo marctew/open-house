@@ -52,10 +52,10 @@ tests/                 pytest: fake Alexa that behaves like the spike's findings
 python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
 cp .env.example .env    # fill in the Amazon account, trigger and skill id
 .venv/bin/python -m openhouse          # http://<host>:8790/
-.venv/bin/pytest                       # 47 tests, needs ffmpeg
+.venv/bin/pytest                       # 52 tests, needs ffmpeg
 ```
 
-On LXC 447 it runs from `/opt/openhouse/app` with the spike's venv and `deploy/openhouse.service`.
+On LXC 447 `deploy/install.sh` installs or updates it (pull, pip, systemd, health check). It runs from `/opt/openhouse/app` with the spike's venv and `deploy/openhouse.service`.
 Data (DB, cookies, logs, art cache) lives in `/opt/openhouse/data`. Docker: `docker compose up -d --build`
 (host networking; add `SPOTIFY_BUILD=1` to compile librespot).
 
@@ -83,7 +83,13 @@ Set `MQTT_HOST` (and the user and password). Each saved zone gets `select.open_h
 `button.…_play/_stop/_next/_previous`, `number.…_volume`, `sensor.…_now_playing` (title, artist, album and
 `entity_picture` as attributes) and `binary_sensor.…_playing`. There are also
 `binary_sensor.open_house_alexa_connected` and `sensor.open_house_last_error`. For scripts, publishing a full
-source spec as JSON to `openhouse/zone/<id>/cmd/play_json` plays it.
+source spec as JSON to `openhouse/zone/<id>/cmd/play_json` plays it. There's a ready-made Mushroom card in
+`docs/ha-dashboard.md`.
+
+## Testing live
+
+`scripts/smoke.py --zone <name>` plays an album to a real zone, checks there's one stream connection, skips,
+switches to radio and stops, printing timings. **It plays audio.** The API reference is at `/api/docs`.
 
 ## Decisions taken as defaults (build spec §10): change in `.env` or the UI
 
@@ -96,6 +102,9 @@ source spec as JSON to `openhouse/zone/<id>/cmd/play_json` plays it.
 | 5 | Spotify | One Connect device per saved zone ("Open House – Kitchen"). Off until librespot is installed (`SPOTIFY_ENABLED`). |
 | 6 | Radio | BBC 6 Music, Radio 2 and Radio 4 seeded. Add more in the UI. |
 | 7 | Restore policy | `on_stop` (proven safe). `after_launch` is ready once Phase 0 #1 confirms a mid-play restore is harmless. |
+
+Restore policy, output format, trigger Echo and phrase, and default zone can also be changed in Settings.
+Those values are stored in the DB and override `.env`.
 
 ## Known gaps
 

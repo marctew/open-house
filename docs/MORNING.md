@@ -3,7 +3,13 @@
 About 1 to 1.5 hours. Everything up to step 3 can run with the spike still in place, and nothing
 touches Alexa until step 4.
 
-## 0. Get the code onto the LXC (5 min)
+## 0. Get the code onto the LXC ✅ done (9 Dec, late)
+
+v1 is installed and running on :8790 alongside the spike, and the library is indexed. To update later:
+`ssh claude@openhouse 'bash /opt/openhouse/app/deploy/install.sh'` (pulls, installs, restarts).
+
+<details><summary>How it was set up</summary>
+
 
 The LXC can't read the private repo yet. Add a **read-only deploy key** (I've left this for you
 because it's an access grant):
@@ -35,6 +41,8 @@ Check:
 - Status shows Alexa connected and the trigger resolved ("Gaming Room Echo" → its room group).
 - Library → stats climb while the first scan runs (13k files, a few minutes).
 
+</details>
+
 ## 1. Point the skill at v1 (5 min)
 
 1. Cloudflare tunnel route `openhouse.marctew.com` → change the service from `:8780` to `:8790`.
@@ -45,7 +53,7 @@ Check:
    `SKILL_VERIFY=true` is the default and needs no extra setup.
 
 Quick test: say "Alexa, open house stream" to the Gaming Room Echo. With no zone chosen it should play
-BBC 6 Music on that Echo, and `oh logs --which skill` should show a verified LaunchRequest.
+BBC 6 Music on that Echo, and `oh logs --skill` should show a verified LaunchRequest.
 
 To roll back, point the tunnel at :8780 again.
 
@@ -54,7 +62,7 @@ To roll back, point the tunnel at :8780 again.
 In the UI (Zones → New), or with:
 
 ```bash
-oh zone-add Upstairs --echos "Upper Hallway Echo" "Bedroom Echo"
+oh zone-add Upstairs --members "Upper Hallway Echo,Bedroom Echo"
 ```
 
 Suggested starting set: **Everywhere**, **Upstairs**, **Downstairs**, **Kitchen + Front Room**.
@@ -82,6 +90,12 @@ Things to watch in `oh logs`:
   waiting. If it happens repeatedly, the group isn't settled yet, so wait 30 s.
 - `pointing failed`: the read-back didn't show mode ON. Send me the log lines around it.
 
+Or let the script do 2–3 in one go (it plays audio, at volume 20 by default):
+
+```bash
+OH_URL=http://192.168.4.103:8790 python scripts/smoke.py --zone Upstairs
+```
+
 ## 4. Decisions to confirm (defaults already in place)
 
 | # | Decision | Default now |
@@ -97,7 +111,10 @@ Things to watch in `oh logs`:
 ## 5. Optional today
 
 - **Home Assistant:** set `MQTT_HOST/USERNAME/PASSWORD` in `.env` and restart. Each saved zone
-  appears as a device with source, play/stop/next/prev, volume and now-playing.
+  appears as a device with source, play/stop/next/prev, volume and now-playing. There's a Mushroom card
+  and an example automation in `docs/ha-dashboard.md`.
+- **Settings in the UI:** restore policy, output format, trigger Echo/phrase and default zone can now be
+  changed in Settings without touching `.env`. These are stored in the DB and win over `.env`.
 - **API token:** set `API_TOKEN` if you want to use the API over Tailscale. Or add `100.64.0.0/10`
   to `TRUSTED_NETWORKS`.
 - **Retire the spike:** once you're happy, run `sudo systemctl disable --now openhouse-spike`.
@@ -114,7 +131,7 @@ oh status
 ```
 
 ```bash
-oh logs --which skill -n 50
+oh logs --skill -n 50
 ```
 
 ```bash
