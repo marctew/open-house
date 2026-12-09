@@ -1,0 +1,82 @@
+{
+  "manifest": {
+    "manifestVersion": "1.0",
+    "publishingInformation": {
+      "locales": {
+        "en-US": {
+          "name": "Open House",
+          "summary": "Open House spike: self-hosted live stream test.",
+          "description": "Throwaway test skill. Plays a self-hosted live audio stream."
+        }
+      },
+      "isAvailableWorldwide": false,
+      "distributionCountries": [
+        "US"
+      ],
+      "distributionMode": "PUBLIC"
+    },
+    "apis": {
+      "music": {
+        "endpoint": {
+          "uri": "https://openhouse.marctew.com/skill",
+          "sslCertificateType": "Trusted"
+        },
+        "regions": {
+          "EU": {
+            "endpoint": {
+              "uri": "https://openhouse.marctew.com/skill",
+              "sslCertificateType": "Trusted"
+            }
+          }
+        },
+        "interfaces": [
+          {
+            "namespace": "Alexa.Media.Search",
+            "version": "1.0",
+            "requests": [
+              {
+                "name": "GetPlayableContent"
+              }
+            ]
+          },
+          {
+            "namespace": "Alexa.Media.Playback",
+            "version": "1.0",
+            "requests": [
+              {
+                "name": "Initiate"
+              }
+            ]
+          },
+          {
+            "namespace": "Alexa.Audio.PlayQueue",
+            "version": "1.0",
+            "requests": [
+              {
+                "name": "GetNextItem"
+              },
+              {
+                "name": "GetPreviousItem"
+              }
+            ]
+          }
+        ],
+        "locales": {
+          "en-US": {
+            "promptName": "Open House",
+            "aliases": [
+              {
+                "name": "open house"
+              }
+            ]
+          }
+        },
+        "contentTypes": [
+          {
+            "name": "ON_DEMAND"
+          }
+        ]
+      }
+    }
+  }
+}
