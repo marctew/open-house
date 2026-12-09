@@ -18,3 +18,18 @@ Date: · Invocation alias that worked: · Catalogue type that uploaded: · Local
 | Duration fields that worked | | | none / long |
 
 ## Surprises
+
+
+## 2026-12-09 evening: custom-skill (AudioPlayer) route, en-GB
+
+| Test | Result |
+|---|---|
+| Voice "Alexa, open house stream" on one Echo | ✅ plays |
+| Code: alexapy text command to one Echo (Gaming Room) | ✅ about 1.3 s from command to stream connect and PlaybackStarted |
+| Text command sent to a group device (TestGroup) | ❌ ignored, no skill request |
+| "open house stream on test group" | ❌ "didn't find a group or device named house" |
+| Text command to a **member** of TestGroup (Gaming Room + Upper Hallway) | ✅ **plays on both, in sync** (Marc, by ear). Launch arrives with the member's deviceId; AudioPlayer events come from a third deviceId (the group) |
+| Second member launched while playing | the group player stops and restarts (one player per group) |
+
+Open: why playback goes to the group (only seen since TestGroup existed; maybe a default/preferred
+speaker setting?); behaviour when an Echo is in several groups (Everywhere); start-up offset; drift over time.

@@ -81,11 +81,8 @@ def handle(req: dict, state: dict) -> dict:
         return _resp([STOP], end=None)
     if t == "AudioPlayer.PlaybackFailed":          # self-heal: reconnect
         return _resp([_play(state)], end=None)
-    if t == "AudioPlayer.PlaybackNearlyFinished":  # live stream "ended": queue it again
-        d = _play(state)
-        d["playBehavior"] = "ENQUEUE"
-        d["audioItem"]["stream"]["expectedPreviousToken"] = r.get("token")
-        return _resp([d], end=None)
+    # PlaybackNearlyFinished arrives ~1 s after start on a live stream; enqueueing there
+    # makes the Echo prefetch a second connection, so ignore it and rely on PlaybackFailed.
     # AudioPlayer.* events, other PlaybackController.*, SessionEndedRequest,
     # System.ExceptionEncountered: acknowledge only (no speech allowed on most).
     return {"version": "1.0", "response": {}}
