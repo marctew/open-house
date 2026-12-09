@@ -195,3 +195,21 @@ async def test_single_echo_unpoints_its_room_group(bridge, db, fake, settings):
     await bridge.launch(solo, "s2")
     room = next(r for r in fake.extra_rooms if r["name"] == "Kitchen")
     assert room["implicitTargetingByType"]["audio"] == "OFF"          # so Kitchen plays on its own
+
+
+async def test_slow_text_command_still_claims(bridge, db, fake, settings):
+    """The command call can outlast the launch timeout; the Echo's LaunchRequest lands mid-call."""
+    settings.launch_timeout_secs = 0.2
+    z = db.upsert_zone("Kitchen", [KITCHEN])
+    claimed = []
+
+    async def slow_say(device, text):
+        fake.calls.append(("say", device["serial"], text))
+        await asyncio.sleep(0.3)                       # longer than the timeout
+        p = bridge.claim_launch("dev-kitchen")
+        claimed.append(p is not None)
+        bridge.playback_started(p.session_id, "dev-kitchen")
+
+    fake.text_command = slow_say
+    assert await bridge.launch(z, "s") == "dev-kitchen"
+    assert claimed == [True]

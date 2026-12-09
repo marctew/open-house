@@ -461,11 +461,16 @@ class AlexaBridge:
 
             # 6. text command, 7. wait for PlaybackStarted
             fut = asyncio.get_running_loop().create_future()
-            self.pending = PendingLaunch(session_id, zone["id"], time.time() + self.s.launch_timeout_secs,
+            self.pending = PendingLaunch(session_id, zone["id"], float("inf"),
                                          fut, multi=multi)
             t0 = time.monotonic()
             try:
                 await self.client.text_command(launch_on, self.s.trigger_phrase)
+                # The command call itself can take 10 s+ and the Echo's LaunchRequest can land before it
+                # returns, so the claim window runs from here, and claim_launch ignores it until then.
+                log.info("launch command to %s took %.1fs", launch_on.get("name"), time.monotonic() - t0)
+                if self.pending:
+                    self.pending.expires = time.time() + self.s.launch_timeout_secs
                 player_id = await asyncio.wait_for(fut, self.s.launch_timeout_secs)
             except asyncio.TimeoutError:
                 raise AlexaError(f"no PlaybackStarted within {self.s.launch_timeout_secs:.0f}s") from None
