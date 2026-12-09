@@ -130,6 +130,19 @@ async def cmd_say(login, devices, args):
     await api_for(login, d).run_custom(args.text, queue_delay=0)
 
 
+async def cmd_multisay(login, devices, args):
+    """Same text command to several Echos at once: a DIY 'group' (each pulls its own stream)."""
+    ds = [find_device(devices, k.strip()) for k in args.devices.split(",")]
+    log.info("multisay -> %s: %r", ", ".join(d["name"] for d in ds), args.text)
+    await asyncio.gather(*(api_for(login, d).run_custom(args.text, queue_delay=0) for d in ds))
+
+
+async def cmd_multistop(login, devices, args):
+    ds = [find_device(devices, k.strip()) for k in args.devices.split(",")]
+    await asyncio.gather(*(api_for(login, d).stop() for d in ds))
+    log.info("stopped %s", ", ".join(d["name"] for d in ds))
+
+
 async def cmd_volume(login, devices, args):
     d = find_device(devices, args.device)
     targets = [find_device(devices, s) for s in d["members"]] if args.members else [d]
@@ -227,6 +240,10 @@ def parse() -> argparse.Namespace:
     s.add_argument("level", type=int, choices=range(0, 101), metavar="0-100")
     for name in ("stop", "pause"):
         sub.add_parser(name).add_argument("--device", required=True)
+    s = sub.add_parser("multisay")
+    s.add_argument("--devices", required=True, help="comma-separated names or serials")
+    s.add_argument("text")
+    sub.add_parser("multistop").add_argument("--devices", required=True)
     s = sub.add_parser("ratetest")
     s.add_argument("--device", required=True)
     s.add_argument("--count", type=int, default=20)
