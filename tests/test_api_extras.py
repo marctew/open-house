@@ -80,3 +80,15 @@ def test_clashes_and_alexa_off(settings, fake):
         assert c.patch(f"/api/playlists/{a}", json={"name": "B"}).status_code == 409
         z = c.post("/api/zones", json={"name": "Z", "members": ["S1"]}).json()
         assert z["member_volumes"] == {"S1": None}
+
+
+def test_receiver_argv(settings, tmp_path):
+    from openhouse.sources.connect import ReceiverManager
+    settings.data_dir = tmp_path
+    m = ReceiverManager(settings)
+    a = m._argv("airplay", {"id": 3, "name": "Kitchen"})
+    conf = (tmp_path / "shairport" / "3.conf").read_text()
+    assert a[-2:] == ["-o", "stdout"] and "port = 7006" in conf and "udp_port_base = 6130" in conf
+    assert "airplay 3" in conf and "Open House – Kitchen" in conf
+    s = m._argv("spotify", {"id": 3, "name": "Kitchen"})
+    assert "--backend" in s and s[s.index("--backend") + 1] == "pipe" and "Open House – Kitchen" in s

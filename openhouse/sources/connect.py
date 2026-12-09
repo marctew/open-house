@@ -109,6 +109,14 @@ def _hook_cmd(settings, kind: str, zone_id: int) -> str:
     return f"{py} -m openhouse.hook {kind} {zone_id} --port {settings.port}"
 
 
+def shairport_conf(name: str, port: int, udp_base: int, hook: str) -> str:
+    q = lambda v: '"' + str(v).replace("\\", "\\\\").replace('"', '\\"') + '"'
+    return (f"general = {{ name = {q(name)}; port = {port}; udp_port_base = {udp_base}; udp_port_range = 10; "
+            f"mdns_backend = \"avahi\"; }};\n"
+            f"sessioncontrol = {{ run_this_before_play_begins = {q(hook + ' start')}; "
+            f"run_this_after_play_ends = {q(hook + ' stop')}; wait_for_completion = \"no\"; }};\n")
+
+
 class ReceiverManager:
     """Keeps one librespot and/or shairport-sync per saved zone."""
 
@@ -129,10 +137,14 @@ class ReceiverManager:
                     str(self.s.spotify_bitrate), "--initial-volume", "100", "--volume-ctrl", "fixed",
                     "--device-type", "speaker", "--cache", str(cache), "--disable-audio-cache",
                     "--format", "S16", "--onevent", _hook_cmd(self.s, "spotify", zone["id"])]
-        port = 7000 + 2 * int(zone["id"])
-        hook = _hook_cmd(self.s, "airplay", zone["id"])
-        return [self.s.shairport_bin, "-a", name, "-p", str(port), "-o", "stdout",
-                "-B", f"{hook} start", "-E", f"{hook} stop"]
+        # Several shairport-syncs on one host need their own RTSP port and UDP range, which only the
+        # config file can set; one small file per zone.
+        zid = int(zone["id"])
+        hook = _hook_cmd(self.s, "airplay", zid)
+        conf = self.s.data_dir / "shairport" / f"{zid}.conf"
+        conf.parent.mkdir(parents=True, exist_ok=True)
+        conf.write_text(shairport_conf(name, 7000 + 2 * zid, 6100 + 10 * zid, hook))
+        return [self.s.shairport_bin, "-c", str(conf), "-o", "stdout"]
 
     async def sync(self, zones: list[dict]) -> None:
         avail = self.available()
