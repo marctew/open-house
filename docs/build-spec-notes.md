@@ -63,7 +63,10 @@ Things decided or learned during the spike that the build spec needs to pick up.
   and expect breakage.
 - **alexapy session:** cookies must persist (`<outputpath>/.storage/`). Repeated full logins get refused by
   Amazon within minutes. The build should keep one long-lived logged-in session.
-- **Ad-hoc zones (proven):** a music group created through the API needs **25–60 s** before the Echos
+- **Ad-hoc zones (proven):** a music group created through the API needs **roughly 5–30 s** before the Echos
   route to it, while repointing to an existing group is near-instant. Pre-create the zones you use and
   cache them by member set; only build new combinations on demand (warn about the delay), and garbage-collect
   unused ones. UK accounts need the alexapy API-host workaround (`eu-api-alexa.amazon.com`).
+- **Play sequence:** (1) stop the trigger Echo (and any zone that's playing); (2) write the room group's
+  `defaults` → zone; (3) write `implicitTargetingByType.audio` = ON (step 2 resets it); (4) read back; (5)
+  text command to the trigger Echo. The trigger Echo needn't be in the zone. Restore on stop.

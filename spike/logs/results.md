@@ -112,3 +112,16 @@ ordinary group each, so the groups are a fixed partition. Whole-house sync needs
   alexapy's allowed `ALEXA_API_BASE` hosts, so every wholeHomeAudio call raises "Unexpected Alexa
   website API endpoint". Workaround: `login._alexa_api_url = "https://eu-api-alexa.amazon.com"`. Worth
   reporting upstream.
+
+
+### Zone switching: timing rules (21:52–21:57)
+- **OH Zone B** (Upper Hallway + Bedroom), launched from Gaming Room (not in the zone) at +55 s → those 2
+  in sync, **Gaming Room silent**. The trigger Echo doesn't have to be in the zone.
+- **Writing `defaults` resets `implicitTargetingByType.audio` to OFF.** Always write the default, then
+  the mode, as two writes, and read back.
+- **A trigger Echo that's already playing keeps its own player:** a launch just restarts it
+  (PlaybackStopped/Started on the same deviceId). Stop it first. This, not a delay, caused the
+  earlier "+23 s / +67 s alone" results.
+- **New group, idle trigger:** at +3.9 s → trigger alone. At +28 s → group player, in sync. So a new group
+  needs between 4 and 28 s. Repointing to an existing group is effective straight away.
+- Cleanup: TestGroup restored (default 077369e5…, OFF); OH Zone / B / C deleted.
