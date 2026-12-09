@@ -57,3 +57,12 @@ ordinary group each, so the groups are a fixed partition. Whole-house sync needs
 - trigger.py never reused cookies: alexapy writes them to `<outputpath>/.storage/`, and the folder
   didn't exist, so the save failed silently. Repeated full logins then got refused by Amazon.
   Fixed by creating the folder.
+- **Room ("normal") groups** have a "Choose speakers" setting (where "play music" goes when you
+  ask any Echo in the group), and the custom skill obeys it. That's the FVAO… player. Music groups
+  that overlap the room group's members show as "Device not compatible". Upstairs/Everywhere are
+  music groups, so they don't capture skill playback. Priming Upstairs with Amazon Music didn't change that.
+- Rejected: dedicated trigger Echos per zone (clunky). Per-command speaker choice needs the
+  music-skill route (`Alexa.Music.PlaySearchPhrase` to a group device via alexapy `play_music`),
+  or editing Choose speakers via a private API.
+- Catalogue SLU_MODELING still PENDING at 21:20. Amazon now refuses alexapy logins after
+  repeated full logins (cookie save bug, now fixed). Wait before retrying.
