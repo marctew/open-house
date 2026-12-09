@@ -185,7 +185,10 @@ function toggleAction(z) {
 async function playOn(zone, source) {
   try {
     const st = await post(`/api/zones/${zone.id}/play`, { source });
-    if ((st && st.ready_in > 0) || (st && !st.alexa_group_serial)) {
+    const multi = (zone.members || []).length > 1;
+    if (st && st.state === 'failed') {
+      toast((st.session && st.session.error) || 'Couldn’t start that zone', 'error', 6000);
+    } else if (st && (st.ready_in > 0 || (multi && !st.alexa_group_serial))) {
       if (st.ready_in > 0) S.readyUntil[zone.id] = Date.now() + st.ready_in * 1000;
       toast('Preparing zone — new speaker combinations take up to 30 s the first time', 'info', 6000);
     } else {
@@ -1235,8 +1238,8 @@ function connectEvents() {
       toast(`Library scan finished — ${S.scan.added || 0} added`, 'ok', 3000);
     }
   });
-  es.addEventListener('error', (e) => {
-    if (!e.data) return;   // connection errors also arrive as 'error' events, without data
+  es.addEventListener('app_error', (e) => {
+    if (!e.data) return;
     const d = data(e);
     toast(`${d.where ? `${d.where}: ` : ''}${d.message || 'Something went wrong'}${d.zone ? ` (${d.zone})` : ''}`, 'error', 6000);
     if (S.status) S.status.last_error = d;

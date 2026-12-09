@@ -124,10 +124,15 @@ class Player:
         sess = self.by_zone.get(zone_id)
         z = self.db.zone(zone_id) or {"id": zone_id}
         ready_in = self.bridge.zone_ready_in(z.get("alexa_group_serial")) if self.bridge else 0
+        mv = {m: self.db.get_setting(f"vol:{m}") for m in z.get("members") or []}
+        vol = self.volumes.get(zone_id, z.get("volume"))
+        if vol is None:            # never set for this zone: use what its Echos were last set to
+            known = [v for v in mv.values() if v is not None]
+            vol = round(sum(known) / len(known)) if known else None
         return {"zone_id": zone_id, "name": z.get("name"), "members": z.get("members"),
                 "alexa_group_serial": z.get("alexa_group_serial"), "ready_in": round(ready_in),
-                "volume": self.volumes.get(zone_id, z.get("volume")),
-                "member_volumes": {m: self.db.get_setting(f"vol:{m}") for m in z.get("members") or []},
+                "volume": vol,
+                "member_volumes": mv,
                 "session": sess.info() if sess else None,
                 "state": sess.state if sess else "stopped"}
 

@@ -550,7 +550,8 @@ def create_app(settings=None, client=None, verifier=None, start_background: bool
                         break
                     try:
                         ev = await asyncio.wait_for(q.get(), 15)
-                        yield f"event: {ev['type']}\ndata: {json.dumps(ev, default=str)}\n\n"
+                        name = "app_error" if ev["type"] == "error" else ev["type"]   # 'error' clashes with EventSource's own
+                        yield f"event: {name}\ndata: {json.dumps(ev, default=str)}\n\n"
                     except asyncio.TimeoutError:
                         yield ": ping\n\n"
             finally:
