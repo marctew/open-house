@@ -24,7 +24,9 @@ Things decided or learned during the spike that the build spec needs to pick up.
 - en-GB self-service music skills are refused (`DENIED_FEATURE_ACCESS`). en-US works.
   Every Echo in a target group must be set to **English (United States)**. Steve now
   has an en-US locale too, so it keeps working.
-- A music skill can use a direct HTTPS endpoint (no AWS Lambda); SMAPI accepted it.
+- A music skill needs an AWS Lambda ARN endpoint. SMAPI accepts an HTTPS URL, but the console
+  rejects it. Use a thin Lambda proxy (one per region: EU and NA) that forwards to the server, with
+  a non-default User-Agent, because Cloudflare blocks `Python-urllib`.
 - The build needs **full Alexa request-signature verification** on `/skill` (the
   spike only checks the header shape).
 - The catalogue must be associated with the skill before it can be uploaded. Ingestion

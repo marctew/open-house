@@ -48,7 +48,8 @@ def lambda_handler(event, context):
     req = urllib.request.Request(
         UPSTREAM,
         data=json.dumps(event).encode(),
-        headers={"Content-Type": "application/json", "X-OpenHouse-Secret": SECRET},
+        headers={"Content-Type": "application/json", "X-OpenHouse-Secret": SECRET,
+                 "User-Agent": "OpenHouse-Lambda/1.0"},  # CF blocks Python-urllib UA
         method="POST",
     )
     try:

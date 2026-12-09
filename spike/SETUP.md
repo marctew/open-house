@@ -190,8 +190,12 @@ Results go in `logs/results.md`.
 - **Locale:** en-GB music skills are refused for this developer account
   (`DENIED_FEATURE_ACCESS ... "Music" feature`). en-US is accepted. Test Echos must be
   set to English (United States).
-- **Endpoint:** direct HTTPS (`https://openhouse.marctew.com/skill`), no AWS/Lambda.
-  SMAPI accepted it at create time.
+- **Endpoint:** AWS Lambda `openhouse-spike-proxy`. The console rejects an HTTPS endpoint for
+  music skills ("Please enter a valid ARN"), even though SMAPI accepted it. The Lambda
+  (`lambda/handler.py`, deployed by `lambda/deploy.sh`) lives in eu-west-1 (default/EU) and
+  us-east-1 (NA). It POSTs to `https://openhouse.marctew.com/skill` with `X-OpenHouse-Secret`
+  and `User-Agent: OpenHouse-Lambda/1.0`, because Cloudflare 403s the default `Python-urllib` UA.
+  Needs `aws configure` on the LXC (IAM user `openhouse-spike`).
 - **Music skill:** `amzn1.ask.skill.fcafdd4a-3a47-47ee-8cd3-832b26e2ea27` (en-US,
   development, enabled). Manifest: `skill/music/skill.en-US.json`.
 - **Catalogue:** `amzn1.ask-catalog.cat.301ba23c-c8ac-49af-b250-e66bc6c6d24e`

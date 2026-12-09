@@ -18,14 +18,17 @@
     "apis": {
       "music": {
         "endpoint": {
-          "uri": "https://openhouse.marctew.com/skill",
-          "sslCertificateType": "Trusted"
+          "uri": "arn:aws:lambda:eu-west-1:448168599873:function:openhouse-spike-proxy"
         },
         "regions": {
           "EU": {
             "endpoint": {
-              "uri": "https://openhouse.marctew.com/skill",
-              "sslCertificateType": "Trusted"
+              "uri": "arn:aws:lambda:eu-west-1:448168599873:function:openhouse-spike-proxy"
+            }
+          },
+          "NA": {
+            "endpoint": {
+              "uri": "arn:aws:lambda:us-east-1:448168599873:function:openhouse-spike-proxy"
             }
           }
         },
