@@ -1,7 +1,15 @@
 # Morning checklist: first live run of v1
 
-About 1 to 1.5 hours. Everything up to step 3 can run with the spike still in place, and nothing
-touches Alexa until step 4.
+**Already done (9 Dec, late):**
+- v1 installed and running, with the library indexed.
+- Tunnel switched to :8790, with album-art paths added.
+- First play and voice launch on the Gaming Room worked.
+- Spike retired.
+- Home Assistant over MQTT is live: the broker user `openhouse` exists, and per-zone entities appear when you save zones.
+- ControlRoom check "Open House" added.
+- librespot and shairport-sync installed and enabled: each saved zone becomes "Open House – <zone>" in Spotify and AirPlay.
+
+**Start at step 2.**
 
 ## 0. Get the code onto the LXC ✅ done (9 Dec, late)
 
@@ -33,7 +41,7 @@ ssh claude@openhouse 'git clone git@github.com:marctew/open-house.git /opt/openh
 - builds `.env` from `.env.example` plus the spike's Amazon creds and PUBLIC_BASE_URL (values never printed);
 - installs the `openhouse` systemd unit on **:8790** and prints `/api/status`.
 
-The spike on :8780 keeps running. Startup is discovery only: no group or room-group writes happen
+The spike on :8780 kept running until v1 was proven (it's now disabled). Startup is discovery only: no group or room-group writes happen
 until you press play.
 
 Check:
@@ -43,7 +51,7 @@ Check:
 
 </details>
 
-## 1. Point the skill at v1 (5 min)
+## 1. Point the skill at v1 ✅ done
 
 1. Cloudflare tunnel route `openhouse.marctew.com` → change the service from `:8780` to `:8790`.
    This is the moment the spike stops getting skill requests.
@@ -55,7 +63,7 @@ Check:
 Quick test: say "Alexa, open house stream" to the Gaming Room Echo. With no zone chosen it should play
 BBC 6 Music on that Echo, and `oh logs --skill` should show a verified LaunchRequest.
 
-To roll back, point the tunnel at :8780 again.
+To roll back, point the tunnel at :8780 again and `sudo systemctl enable --now openhouse-spike`.
 
 ## 2. Make zones (5 min)
 
@@ -110,17 +118,17 @@ OH_URL=http://192.168.4.103:8790 python scripts/smoke.py --zone Upstairs
 | 6 | Radio | BBC 6 Music, Radio 2, Radio 4 |
 | 7 | Restore | `on_stop` until Phase 0 #1 passes |
 
-## 5. Optional today
+## 5. After the zone tests
 
-- **Home Assistant:** set `MQTT_HOST/USERNAME/PASSWORD` in `.env` and restart. Each saved zone
-  appears as a device with source, play/stop/next/prev, volume and now-playing. There's a Mushroom card
-  and an example automation in `docs/ha-dashboard.md`.
-- **Settings in the UI:** restore policy, output format, trigger Echo/phrase and default zone can now be
-  changed in Settings without touching `.env`. These are stored in the DB and win over `.env`.
+- **Spotify:** Sarah picks "Open House – Downstairs" (or whichever zone) in the Spotify app. The zone
+  starts on the Echos within a few seconds. Pausing in Spotify stops the zone after 30 s.
+- **AirPlay:** the same from an iPhone's AirPlay picker (classic AirPlay, so one zone at a time from iOS).
+- **HA card:** `docs/ha-dashboard.md`, once zones exist.
 - **API token:** set `API_TOKEN` if you want to use the API over Tailscale. Or add `100.64.0.0/10`
   to `TRUSTED_NETWORKS`.
-- **Retire the spike:** once you're happy, run `sudo systemctl disable --now openhouse-spike`.
-  Delete the old music skill and the Lambdas later (Phase 5).
+- **Old music skill and Lambdas:** delete them in the Alexa and AWS consoles when you're happy
+  (I can't reach either).
+- **alexapy bug:** the draft is in `docs/upstream/alexapy-uk-api-base.md` and needs one log line before filing.
 
 ## Useful commands
 

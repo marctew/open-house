@@ -56,8 +56,8 @@ cp .env.example .env    # fill in the Amazon account, trigger and skill id
 ```
 
 On LXC 447 `deploy/install.sh` installs or updates it (pull, pip, systemd, health check). It runs from `/opt/openhouse/app` with the spike's venv and `deploy/openhouse.service`.
-Data (DB, cookies, logs, art cache) lives in `/opt/openhouse/data`. Docker: `docker compose up -d --build`
-(host networking; add `SPOTIFY_BUILD=1` to compile librespot).
+Data (DB, cookies, logs, art cache) lives in `/opt/openhouse/data`. Docker (written, not yet built): `docker compose up -d --build`
+(host networking; librespot comes from the raspotify deb, `SPOTIFY_BUILD=0` leaves it out).
 
 **Public exposure:** the Cloudflare tunnel must forward only `/stream/*`, `/skill`, `/art/*`,
 `/static/art.png` and `/healthz`. The API also refuses anything that arrives through the tunnel
