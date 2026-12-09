@@ -80,10 +80,10 @@ CREATE TABLE IF NOT EXISTS stations (
 """
 
 SEED_STATIONS = [
-    # BBC HLS (UK only). Checked from the LXC on first start; see README.
-    ("BBC Radio 6 Music", "http://as-hls-ww-live.akamaized.net/pool_904/live/ww/bbc_6music/bbc_6music.isml/bbc_6music-audio%3d320000.norewind.m3u8", "hls", 1),
-    ("BBC Radio 2", "http://as-hls-ww-live.akamaized.net/pool_904/live/ww/bbc_radio_two/bbc_radio_two.isml/bbc_radio_two-audio%3d320000.norewind.m3u8", "hls", 2),
-    ("BBC Radio 4", "http://as-hls-ww-live.akamaized.net/pool_904/live/ww/bbc_radio_fourfm/bbc_radio_fourfm.isml/bbc_radio_fourfm-audio%3d320000.norewind.m3u8", "hls", 3),
+    # BBC HLS, 320k AAC (UK). Checked from LXC 447 on 2026-12-09.
+    ("BBC Radio 6 Music", "http://as-hls-uk-live.akamaized.net/pool_81827798/live/uk/bbc_6music/bbc_6music.isml/bbc_6music-audio%3d320000.norewind.m3u8", "hls", 1),
+    ("BBC Radio 2", "http://as-hls-uk-live.akamaized.net/pool_74208725/live/uk/bbc_radio_two/bbc_radio_two.isml/bbc_radio_two-audio%3d320000.norewind.m3u8", "hls", 2),
+    ("BBC Radio 4", "http://as-hls-uk-live.akamaized.net/pool_55057080/live/uk/bbc_radio_fourfm/bbc_radio_fourfm.isml/bbc_radio_fourfm-audio%3d320000.norewind.m3u8", "hls", 3),
 ]
 
 

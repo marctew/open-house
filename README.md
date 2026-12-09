@@ -1,0 +1,110 @@
+# Open House
+
+Whole-house audio using the Echos as speakers. Music comes from our own server: the Unraid library,
+internet radio, and later Spotify Connect and AirPlay. It plays on any combination of Echos, in sync,
+chosen per play from the web UI, Home Assistant or the API. Alexa only provides the speakers and the
+on/off switch; the queue, skips and source changes all happen on the server.
+
+- Design and spike findings: [`docs/BUILD_SPEC.md`](docs/BUILD_SPEC.md) (F1–F15 are referred to below)
+- Spike code and results: [`spike/`](spike/), [`spike/logs/results.md`](spike/logs/results.md)
+
+## How a play works
+
+1. `POST /api/zones/{id}/play` creates a **session**: source → PCM hub → one ffmpeg encoder →
+   `/stream/{session}.mp3`.
+2. The **AlexaBridge** makes sure the zone has a music group (it reuses one with the same Echos, or
+   creates `OH · <zone>`; F6). It stops the trigger Echo (F9) and points the trigger's room group at the
+   group (defaults, then mode ON, then a read-back; F5/F10). Then it sends the text command
+   `open house stream` to the trigger Echo (F3).
+3. Alexa sends `LaunchRequest` to `/skill` (signature-verified). We answer `AudioPlayer.Play` with that
+   session's stream URL. The group leader fetches it once and the zone plays in sync (F7).
+4. Skips, queue edits and source switches only change what the hub feeds the encoder, so Alexa
+   isn't involved. Stop, pause, resume and volume go through Alexa.
+5. If the stream drops while it should be playing (F12), the watchdog relaunches it (at most 3 times in
+   5 min). "Alexa, stop" or another app taking over the Echo counts as a pause, never a fight.
+6. When nothing is playing any more, the trigger's room group is put back as it was
+   (`TRIGGER_RESTORE=on_stop`).
+
+## Layout
+
+```
+openhouse/
+  config.py            settings from .env
+  db.py                SQLite schema + helpers
+  events.py            in-process event bus (SSE + MQTT)
+  alexa/client.py      the only alexapy importer (real client)
+  alexa/bridge.py      discovery, ZoneManager, the 8-step trigger, stop/volume
+  stream/engine.py     Hub (paced PCM, silence fill) + Encoder (one ffmpeg, fan-out)
+  sources/             library queue (gapless), radio, Spotify/AirPlay receivers
+  library/             indexer (mutagen, incremental) + queries (FTS5)
+  player.py            sessions, play/stop/skip/pause, watchdog, skill hooks
+  skill/               request verification + handler
+  api/app.py           REST, SSE, /stream, /skill, /art, web UI
+  mqtt.py              Home Assistant MQTT discovery
+  cli.py               `oh` command line
+  web/                 the web UI (plain HTML/CSS/JS)
+tests/                 pytest: fake Alexa that behaves like the spike's findings
+```
+
+## Run
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
+cp .env.example .env    # fill in the Amazon account, trigger and skill id
+.venv/bin/python -m openhouse          # http://<host>:8790/
+.venv/bin/pytest                       # 47 tests, needs ffmpeg
+```
+
+On LXC 447 it runs from `/opt/openhouse/app` with the spike's venv and `deploy/openhouse.service`.
+Data (DB, cookies, logs, art cache) lives in `/opt/openhouse/data`. Docker: `docker compose up -d --build`
+(host networking; add `SPOTIFY_BUILD=1` to compile librespot).
+
+**Public exposure:** the Cloudflare tunnel must forward only `/stream/*`, `/skill`, `/art/*`,
+`/static/art.png` and `/healthz`. The API also refuses anything that arrives through the tunnel
+(it has a `cf-connecting-ip` header) unless it carries `Authorization: Bearer $API_TOKEN`.
+
+## CLI
+
+```bash
+oh status
+oh zone-add Upstairs --members "Gaming Room Echo,Upper Hallway Echo" --default
+oh play --zone Upstairs --album "Weight Of The Feather" --wait
+oh play --echos "Kitchen Echo,Front Room Echo" --radio "BBC Radio 6 Music" --wait
+oh next --zone Upstairs ; oh volume --zone Upstairs 30 ; oh stop --zone Upstairs
+oh restore            # put the trigger room group back by hand
+oh logs --skill -n 20
+```
+
+`OH_URL` defaults to `http://127.0.0.1:8790`.
+
+## Home Assistant
+
+Set `MQTT_HOST` (and the user and password). Each saved zone gets `select.open_house_<zone>_source`,
+`button.…_play/_stop/_next/_previous`, `number.…_volume`, `sensor.…_now_playing` (title, artist, album and
+`entity_picture` as attributes) and `binary_sensor.…_playing`. There are also
+`binary_sensor.open_house_alexa_connected` and `sensor.open_house_last_error`. For scripts, publishing a full
+source spec as JSON to `openhouse/zone/<id>/cmd/play_json` plays it.
+
+## Decisions taken as defaults (build spec §10): change in `.env` or the UI
+
+| # | Decision | Default for now |
+|---|---|---|
+| 1 | Trigger Echo | `Gaming Room Echo`, in the `TestGroup` room group. A dedicated "Open House" room group holding only the trigger is cleaner. |
+| 2 | Invocation name | Still "house stream" (`TRIGGER_PHRASE="open house stream"`). Rename in the console, then update `.env`. |
+| 3 | Default zone | None. A voice launch with no zone plays the last source, or the first radio station. Set one with ★ in Zones. |
+| 4 | Saved zones | None pre-created. Make them in the UI or with `oh zone-add`. "Prepare now" creates the music group ahead of time. |
+| 5 | Spotify | One Connect device per saved zone ("Open House – Kitchen"). Off until librespot is installed (`SPOTIFY_ENABLED`). |
+| 6 | Radio | BBC 6 Music, Radio 2 and Radio 4 seeded. Add more in the UI. |
+| 7 | Restore policy | `on_stop` (proven safe). `after_launch` is ready once Phase 0 #1 confirms a mid-play restore is harmless. |
+
+## Known gaps
+
+- Nothing on the Alexa side has been run against the real account since the rebuild. That's Phase 0
+  (see `docs/MORNING.md`).
+- "Zone not ready" detection assumes the LaunchRequest comes from the trigger's own skill deviceId and
+  PlaybackStarted comes from the group player, as in the spike logs. To be confirmed.
+- A single-Echo zone launches on that Echo directly. If that Echo's own room group has "Choose speakers"
+  set to Always, Alexa will send it there instead.
+- Spotify and AirPlay code is written but untested. There's no librespot on the LXC yet, and AirPlay
+  needs mDNS (avahi) on the host network.
+- The crossfade setting exists but isn't implemented. Joins are gapless.
