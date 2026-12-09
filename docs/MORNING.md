@@ -82,6 +82,8 @@ Run from your laptop with `OH_URL=http://192.168.4.103:8790`.
 | 4 | Long run | Leave Everywhere on 6 Music for 2 h | No dropouts. `oh logs` shows no watchdog relaunch storms |
 | 5 | Invocation name | Rename in the console if wanted, then update `TRIGGER_PHRASE` | Play from the UI still launches |
 
+| 6 | Launch on a zone Echo | Settings → Launch on → "An Echo in the zone", then play to Kitchen + Front Room | Plays. The Echo's own room group is pointed, then restored (Gaming Room's group untouched) |
+
 If #1 passes, keep `after_launch`, so Gaming Room voice requests behave normally between plays.
 Otherwise go back to `on_stop`.
 

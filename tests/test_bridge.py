@@ -147,3 +147,51 @@ async def test_gc_only_deletes_ours_and_unused(bridge, db, fake, settings):
     gone = await bridge.gc_zones()
     assert gone == ["OH · tmp"]
     assert UPSTAIRS in fake.groups and EVERYWHERE in fake.groups
+
+
+# ---- launch mode: member ------------------------------------------------------------------------
+async def test_member_mode_launches_on_a_zone_echo(bridge, db, fake, settings):
+    settings.trigger_mode = "member"
+    kitchen_room = fake.add_room("Kitchen", [KITCHEN], "kit")
+    fake.add_room("Front Room", [FRONT, "G0922K06243416DN"], "front")   # has a non-zone Echo: less preferred
+    await bridge.refresh()
+    z = db.upsert_zone("Kitchen + Front", [KITCHEN, FRONT])
+    serial = await bridge.ensure_zone(z)
+    answer_launch(bridge, fake, launch_dev="dev-kitchen")
+    assert await bridge.launch(db.zone(z["id"]), "s1") == "dev-group"
+    say = next(c for c in fake.calls if c[0] == "say")
+    assert say[1] == KITCHEN                                         # launched on a member, not Gaming Room
+    room = next(r for r in fake.extra_rooms if r["name"] == "Kitchen")
+    assert room["implicitTargetingByType"]["audio"] == "ON"
+    assert room["defaults"][0]["defaultId"]["deviceSerialNumber"] == serial
+    assert fake.pointed()[1] == "OFF"                                 # Gaming Room's group untouched
+    assert bridge.pointed == {kitchen_room["groupId"]: serial}
+    assert await bridge.restore_trigger() is True                    # restores the Kitchen group
+    room = next(r for r in fake.extra_rooms if r["name"] == "Kitchen")
+    assert room["implicitTargetingByType"]["audio"] == "OFF" and room["defaults"] == []
+    assert bridge.pointed == {}
+
+
+async def test_member_mode_falls_back_to_trigger(bridge, db, fake, settings):
+    settings.trigger_mode = "member"       # no member is in a room group
+    z = db.upsert_zone("Upstairs", [GAMING, HALL, BED, "G090XG12137509UL"])
+    launcher, rg = bridge.choose_launcher(z)
+    assert launcher["serial"] == GAMING and rg["name"] == "TestGroup"   # Gaming Room is a member here anyway
+    z2 = db.upsert_zone("Kitchen + Front", [KITCHEN, FRONT])
+    launcher, rg = bridge.choose_launcher(z2)
+    assert launcher["serial"] == GAMING                                # fallback
+
+
+async def test_single_echo_unpoints_its_room_group(bridge, db, fake, settings):
+    settings.trigger_mode = "member"
+    fake.add_room("Kitchen", [KITCHEN], "kit")
+    await bridge.refresh()
+    zk = db.upsert_zone("Kitchen + Front", [KITCHEN, FRONT])
+    await bridge.ensure_zone(zk)
+    answer_launch(bridge, fake, launch_dev="dev-kitchen")
+    await bridge.launch(db.zone(zk["id"]), "s1")
+    solo = db.upsert_zone("Kitchen", [KITCHEN])
+    answer_launch(bridge, fake, launch_dev="dev-kitchen", player="dev-kitchen")
+    await bridge.launch(solo, "s2")
+    room = next(r for r in fake.extra_rooms if r["name"] == "Kitchen")
+    assert room["implicitTargetingByType"]["audio"] == "OFF"          # so Kitchen plays on its own

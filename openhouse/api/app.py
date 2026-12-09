@@ -65,6 +65,7 @@ def setup_logging(settings) -> logging.Logger:
 # Settings the UI may change at runtime (stored in the DB, applied over .env at start-up).
 EDITABLE = {
     "trigger_restore": ("on_stop", "after_launch", "never"),
+    "trigger_mode": ("fixed", "member"),
     "output_format": ("mp3", "aac"),
     "trigger_phrase": None,
     "trigger_device": None,

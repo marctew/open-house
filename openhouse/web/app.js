@@ -1005,6 +1005,7 @@ async function loadSettings() {
 
 const RESTORE_LABELS = { on_stop: 'When playback stops', after_launch: 'Right after launch', never: 'Never (manual)' };
 const FORMAT_LABELS = { mp3: 'MP3 (320 kbps)', aac: 'AAC' };
+const MODE_LABELS = { fixed: 'The trigger Echo', member: 'An Echo in the zone' };
 
 // Editable settings. Each control saves itself on change; the server's answer is the new truth.
 function renderPrefs(force = false) {
@@ -1021,6 +1022,8 @@ function renderPrefs(force = false) {
     `<option value="${esc(x)}" ${String(st[key] ?? '') === String(x) ? 'selected' : ''}>${esc(labels[x] || x)}</option>`).join('')}</select>`;
   box.innerHTML = `<h2>${ic('gear', 'sm')}Playback</h2>
     <div class="form-grid">
+      <label for="set-trigger_mode">Launch on<small>Which Echo starts a multi-Echo zone. “In the zone” falls back to the trigger Echo</small></label>
+      ${sel('trigger_mode', opts.trigger_mode || [st.trigger_mode || 'fixed'], MODE_LABELS)}
       <label for="set-trigger_device">Trigger Echo<small>The Echo whose room group launches playback</small></label>
       ${speakers.length ? sel('trigger_device', speakers) : `<input type="text" data-set="trigger_device" id="set-trigger_device" value="${esc(st.trigger_device || '')}" placeholder="Echo name">`}
       <label for="set-trigger_phrase">Trigger phrase<small>What Open House says to Alexa to start the stream</small></label>

@@ -43,6 +43,7 @@ class Settings:
     alexa_api_base: str = "https://eu-api-alexa.amazon.com"   # F14 alexapy UK-host workaround
     trigger_device: str = "Gaming Room Echo"   # name or serial; must be multi-room capable (F15)
     trigger_phrase: str = "open house stream"  # text command sent to the trigger Echo
+    trigger_mode: str = "fixed"                # fixed (always the trigger Echo) | member (an Echo in the zone)
     trigger_restore: str = "on_stop"           # on_stop | after_launch | never  (Phase 0 #1)
     zone_ready_secs: int = 30                  # F6: new music groups need ~5-30 s
     launch_timeout_secs: float = 12.0
@@ -113,6 +114,7 @@ def load(env_file: str | os.PathLike | None = None) -> Settings:
         trigger_device=e("TRIGGER_DEVICE", "Gaming Room Echo"),
         trigger_phrase=e("TRIGGER_PHRASE", "open house stream"),
         trigger_restore=e("TRIGGER_RESTORE", "on_stop"),
+        trigger_mode=e("TRIGGER_MODE", "fixed"),
         zone_ready_secs=int(e("ZONE_READY_SECS", "30")),
         launch_timeout_secs=float(e("LAUNCH_TIMEOUT_SECS", "12")),
         zone_gc_days=int(e("ZONE_GC_DAYS", "30")),
@@ -135,6 +137,8 @@ def load(env_file: str | os.PathLike | None = None) -> Settings:
     )
     if s.trigger_restore not in ("on_stop", "after_launch", "never"):
         raise ValueError("TRIGGER_RESTORE must be on_stop, after_launch or never")
+    if s.trigger_mode not in ("fixed", "member"):
+        raise ValueError("TRIGGER_MODE must be fixed or member")
     if s.output_format not in ("mp3", "aac"):
         raise ValueError("OUTPUT_FORMAT must be mp3 or aac")
     for d in (s.data_dir, s.log_dir, s.alexa_dir, s.art_cache):

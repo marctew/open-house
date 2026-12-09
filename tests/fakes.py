@@ -45,6 +45,7 @@ class FakeAlexa:
                                         "deviceSerialNumber": HIDDEN}}],
             "implicitTargetingByType": {"audio": "OFF"},
         }
+        self.extra_rooms: list[dict] = []   # more room groups (member launch mode tests)
         self.stick = True                 # set False to simulate writes that don't stick
         self.on_text_command = None       # async callback(device, text)
         self.created_at: dict[str, float] = {}
@@ -66,17 +67,26 @@ class FakeAlexa:
         return [copy.deepcopy(g) for g in self.groups.values()]
 
     async def room_groups(self):
-        return [copy.deepcopy(self.room)]
+        return [copy.deepcopy(r) for r in [self.room, *self.extra_rooms]]
+
+    def add_room(self, name, serials, rid):
+        self.extra_rooms.append({
+            "name": name, "groupId": f"amzn1.HomeAutomation.ApplianceGroup.X.{rid}",
+            "applianceIds": [json.dumps({"dsn": s, "deviceType": "X"}) for s in serials],
+            "defaults": [], "implicitTargetingByType": {"audio": "OFF"}})
+        return self.extra_rooms[-1]
 
     async def update_room_group(self, group_id, changes):
-        self.calls.append(("update", copy.deepcopy(changes)))
+        self.calls.append(("update", copy.deepcopy(changes)) if group_id == self.room["groupId"]
+                          else ("update", copy.deepcopy(changes), group_id))
         if not self.stick:
             return True
+        room = next(r for r in [self.room, *self.extra_rooms] if r["groupId"] == group_id)
         if "defaults" in changes:
-            self.room["defaults"] = copy.deepcopy(changes["defaults"])
-            self.room["implicitTargetingByType"] = {"audio": "OFF"}       # F10
+            room["defaults"] = copy.deepcopy(changes["defaults"])
+            room["implicitTargetingByType"] = {"audio": "OFF"}       # F10
         if "implicitTargetingByType" in changes:
-            self.room["implicitTargetingByType"] = copy.deepcopy(changes["implicitTargetingByType"])
+            room["implicitTargetingByType"] = copy.deepcopy(changes["implicitTargetingByType"])
         return True
 
     async def create_music_group(self, name, members, space_id):
