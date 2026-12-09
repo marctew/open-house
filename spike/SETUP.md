@@ -13,18 +13,29 @@ What's left is the Amazon/AWS side, then the tests.
 
 ---
 
-## 0. One-time tooling (on your machine or the LXC)
+## 0. One-time tooling
+
+Node 22, `ask-cli` and AWS CLI v2 are already installed on the LXC. Run these as
+`claude` (not root), from `/opt/openhouse`, so the configs land in one home directory.
+
+AWS first. In the AWS console, create an IAM user with an access key (for a throwaway
+spike, `AdministratorAccess` is the quick option; delete the user afterwards), then:
 
 ```bash
-npm i -g ask-cli
+aws configure
 ```
+
+Enter the key and secret, region `eu-west-1`, output `json`.
+
+Then the Alexa developer login. The LXC has no browser, so:
 
 ```bash
-ask configure
+ask configure --no-browser
 ```
 
-Pick "yes" to link an AWS profile. The developer account must be the same Amazon
-account your Echos are registered to.
+It prints a URL. Open it on your PC, log in with the Amazon account your Echos are
+registered to, and paste the code back. Answer "yes" to linking an AWS account and pick
+the `default` profile you just made.
 
 ## 1. Lambda proxy (eu-west-1)
 
