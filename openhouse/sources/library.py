@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import logging
 import random
+import math
 import time
+from array import array
 
 from .base import FfmpegDecoder, Source
 
@@ -136,12 +138,28 @@ class Queue:
             self.pos = 0
 
 
+def mix_s16(a: bytes, b: bytes, done: int, total: int) -> bytes:
+    """Equal-ish power crossfade of two s16le stereo chunks; done/total in frames."""
+    x = array("h", a)
+    y = array("h", b)
+    out = array("h", bytes(len(a)))
+    for i in range(0, len(x), 2):
+        g = min(1.0, (done + i // 2) / total)
+        ga, gb = math.cos(g * math.pi / 2), math.sin(g * math.pi / 2)
+        for c in (i, i + 1):
+            v = int(x[c] * ga + y[c] * gb)
+            out[c] = 32767 if v > 32767 else -32768 if v < -32768 else v
+    return out.tobytes()
+
+
 class LibrarySource(Source):
     kind = "library"
 
-    def __init__(self, queue: Queue) -> None:
+    def __init__(self, queue: Queue, crossfade=None) -> None:
         super().__init__()
         self.queue = queue
+        self.crossfade = crossfade or (lambda: 0.0)   # callable -> seconds, read live so Settings apply
+        self._fade: tuple[int, int] | None = None     # (frames done, frames total) while crossfading
         self.dec: FfmpegDecoder | None = None
         self.dec_track: dict | None = None
         self.nxt: FfmpegDecoder | None = None
@@ -186,6 +204,15 @@ class LibrarySource(Source):
                 self.cur_version = self.queue.version
                 await self._preopen_next()
         while self.dec is not None:
+            if self._fade is None and self._should_fade():
+                total = max(1, int((self._remaining() or 0) * 44100))
+                self._fade = (0, total)
+                log.info("crossfade %.1fs into %s", total / 44100, (self.nxt_track or {}).get("title"))
+            if self._fade is not None:
+                data = await self._mix(n)
+                if data:
+                    return data
+                continue
             data = await self.dec.read(n)
             if data:
                 return data
@@ -214,7 +241,57 @@ class LibrarySource(Source):
                 self.on_track_change(t)
         return b""
 
+    # ---- crossfade -------------------------------------------------------------------------------
+    def _remaining(self) -> float | None:
+        dur = (self.dec_track or {}).get("duration")
+        return dur - self.dec.elapsed if dur and self.dec else None
+
+    def _should_fade(self) -> bool:
+        xf = float(self.crossfade() or 0)
+        rem = self._remaining()
+        if xf <= 0 or rem is None or rem > xf or not self.nxt or self.nxt_version != self.queue.version:
+            return False
+        a, b = self.dec_track or {}, self.nxt_track or {}
+        if a.get("album_id") and a.get("album_id") == b.get("album_id") and \
+                (b.get("track_no") or 0) == (a.get("track_no") or 0) + 1:
+            return False                     # consecutive tracks of one album stay gapless
+        return self.queue.peek_next() is self.nxt_track
+
+    async def _mix(self, n: int) -> bytes:
+        done, total = self._fade
+        a = await self.dec.read(n)
+        if not a or done >= total:
+            return await self._finish_fade()
+        b = await self.nxt.read(len(a))
+        b = b + b"\x00" * (len(a) - len(b))
+        self._fade = (done + len(a) // 4, total)
+        return mix_s16(a, b, done, total)
+
+    async def _finish_fade(self) -> bytes:
+        """The old track is done (or faded out): the next decoder becomes current."""
+        self._fade = None
+        nxt, nxt_track = self.nxt, self.nxt_track
+        self.nxt = None
+        await self.dec.close()
+        t = self.queue.advance()
+        self.cur_version = self.queue.version
+        if t is not nxt_track:                 # queue changed mid-fade: fall back to a clean open
+            await nxt.close()
+            self.dec = None
+            if t is None:
+                return b""
+            self.dec, self.dec_track = FfmpegDecoder(t["path"]), t
+            await self.dec.open()
+        else:
+            self.dec, self.dec_track = nxt, t
+        self.track_started_at = time.time() - self.dec.elapsed
+        await self._preopen_next()
+        if self.on_track_change:
+            self.on_track_change(t)
+        return b""
+
     async def next(self) -> bool:
+        self._fade = None
         self.queue.skip()
         return True
 

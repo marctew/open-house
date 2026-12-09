@@ -66,6 +66,7 @@ def setup_logging(settings) -> logging.Logger:
 EDITABLE = {
     "trigger_restore": ("on_stop", "after_launch", "never"),
     "trigger_mode": ("fixed", "member"),
+    "crossfade_secs": ("0", "2", "4", "6", "8", "10"),
     "output_format": ("mp3", "aac"),
     "trigger_phrase": None,
     "trigger_device": None,
@@ -91,7 +92,7 @@ class Ctx:
         self.started = time.time()
         for k, v in (self.db.get_setting("overrides") or {}).items():   # settings changed in the UI
             if k in EDITABLE:
-                setattr(settings, k, v)
+                setattr(settings, k, float(v) if k == "crossfade_secs" else v)
 
 
 def create_app(settings=None, client=None, verifier=None, start_background: bool = True) -> FastAPI:
@@ -209,7 +210,9 @@ def create_app(settings=None, client=None, verifier=None, start_background: bool
     # ------------------------------------------------------------------ settings
     def settings_out() -> dict:
         d = ctx.db.one("SELECT id FROM zones WHERE is_default=1")
-        return {**{k: getattr(settings, k) for k in EDITABLE},
+        vals = {k: getattr(settings, k) for k in EDITABLE}
+        vals["crossfade_secs"] = str(int(settings.crossfade_secs))
+        return {**vals,
                 "default_zone": d["id"] if d else None,
                 "options": {k: v for k, v in EDITABLE.items() if v},
                 "music_root": str(settings.music_root), "public_base_url": settings.public_base_url}
@@ -234,6 +237,8 @@ def create_app(settings=None, client=None, verifier=None, start_background: bool
                 err(ValueError(f"{k} can't be changed here"))
             allowed = EDITABLE[k]
             v = str(v).strip()
+            if k == "crossfade_secs":
+                v = str(int(float(v))) if v.replace(".", "", 1).isdigit() else v
             if not v or (allowed and v not in allowed):
                 err(ValueError(f"bad value for {k}"))
             if k == "trigger_device" and v != settings.trigger_device:
@@ -243,7 +248,7 @@ def create_app(settings=None, client=None, verifier=None, start_background: bool
                 if not ctx.bridge.find_device(v):
                     err(ValueError(f"no Echo called {v!r}"))
                 refresh = True
-            setattr(settings, k, v)
+            setattr(settings, k, float(v) if k == "crossfade_secs" else v)
             overrides[k] = v
         ctx.db.set_setting("overrides", overrides)
         if refresh:

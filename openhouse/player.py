@@ -148,7 +148,7 @@ class Player:
                 q.set_shuffle(True)
             if spec.get("repeat") in ("off", "all", "one"):
                 q.repeat = spec["repeat"]
-            return LibrarySource(q)
+            return LibrarySource(q, crossfade=lambda: self.s.crossfade_secs)
         if t == "radio":
             if spec.get("station_id") is not None:
                 st = self.db.one("SELECT * FROM stations WHERE id=?", (spec["station_id"],))
@@ -235,7 +235,7 @@ class Player:
         """Start the current source again from the queue position (after the queue ran out, or edits)."""
         src = sess.source
         if isinstance(src, LibrarySource):
-            src = LibrarySource(src.queue)
+            src = LibrarySource(src.queue, crossfade=lambda: self.s.crossfade_secs)
         elif isinstance(src, RadioSource):
             src = RadioSource(src.station)
         if src is not None:

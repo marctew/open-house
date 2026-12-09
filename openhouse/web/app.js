@@ -1030,6 +1030,8 @@ function renderPrefs(force = false) {
       <input type="text" data-set="trigger_phrase" id="set-trigger_phrase" value="${esc(st.trigger_phrase || '')}" autocomplete="off">
       <label for="set-trigger_restore">Restore room group<small>When to put the trigger Echo’s group back</small></label>
       ${sel('trigger_restore', opts.trigger_restore || [st.trigger_restore], RESTORE_LABELS)}
+      <label for="set-crossfade_secs">Crossfade<small>Between library tracks. Albums played in order stay gapless</small></label>
+      ${sel('crossfade_secs', opts.crossfade_secs || [st.crossfade_secs || '0'], { 0: 'Off', 2: '2 s', 4: '4 s', 6: '6 s', 8: '8 s', 10: '10 s' })}
       <label for="set-output_format">Stream format</label>
       ${sel('output_format', opts.output_format || [st.output_format], FORMAT_LABELS)}
       <label for="set-default_zone">Default zone<small>Used when Alexa is asked to play without a zone</small></label>

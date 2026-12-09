@@ -116,4 +116,4 @@ Those values are stored in the DB and override `.env`.
   set to Always, Alexa will send it there instead.
 - Spotify and AirPlay code is written but untested. There's no librespot on the LXC yet, and AirPlay
   needs mDNS (avahi) on the host network.
-- The crossfade setting exists but isn't implemented. Joins are gapless.
+- Crossfade (Settings, 0–10 s) applies to library tracks; consecutive tracks of one album stay gapless.
