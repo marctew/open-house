@@ -183,6 +183,7 @@ class MqttBridge:
                     await client.subscribe(f"{self.p}/zone/+/cmd/+")
                     await self.discovery()
                     await self._pub(f"{self.p}/alexa", self.ctx.bridge.status_dict())
+                    await self._pub(f"{self.p}/last_error", self.ctx.events.last_error or {})
                     listener = asyncio.create_task(self._listen(client))
                     try:
                         while True:
