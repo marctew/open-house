@@ -1,19 +1,21 @@
 # Open House: API, stream engine, Alexa bridge, Spotify/AirPlay receivers in one container.
-# Build:  docker compose build            (add --build-arg SPOTIFY=1 to compile librespot, ~10 min)
-
-ARG SPOTIFY=0
-
-FROM rust:1-bookworm AS librespot
-ARG SPOTIFY
-RUN if [ "$SPOTIFY" = "1" ]; then \
-      apt-get update && apt-get install -y --no-install-recommends libasound2-dev pkg-config && \
-      cargo install librespot --locked --no-default-features --features "with-libmdns native-tls" --root /out; \
-    else mkdir -p /out/bin; fi
+# Build:  docker compose build     (--build-arg SPOTIFY=0 to leave librespot out)
+#
+# librespot comes from the raspotify .deb (a prebuilt binary; its service isn't used).
+# AirPlay needs the host's avahi: run with host networking and mount /run/dbus (see docker-compose.yml).
 
 FROM python:3.12-slim
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg shairport-sync ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
-COPY --from=librespot /out/bin/ /usr/local/bin/
+ARG SPOTIFY=1
+ARG RASPOTIFY=0.48.4
+ARG LIBRESPOT=v0.8.0-99b6088
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg shairport-sync ca-certificates curl \
+    && if [ "$SPOTIFY" = "1" ]; then \
+         arch=$(dpkg --print-architecture) && \
+         curl -fsSL -o /tmp/r.deb "https://github.com/dtcooper/raspotify/releases/download/${RASPOTIFY}/raspotify_${RASPOTIFY}.librespot.${LIBRESPOT}_${arch}.deb" && \
+         dpkg-deb -x /tmp/r.deb /tmp/r && install -m 755 /tmp/r/usr/bin/librespot /usr/local/bin/librespot && \
+         rm -rf /tmp/r /tmp/r.deb; \
+       fi \
+    && apt-get purge -y curl && apt-get autoremove -y && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY pyproject.toml README.md ./
 COPY openhouse ./openhouse

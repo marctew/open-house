@@ -3,11 +3,12 @@ services:
     build:
       context: .
       args:
-        SPOTIFY: "${SPOTIFY_BUILD:-0}"
+        SPOTIFY: "${SPOTIFY_BUILD:-1}"
     image: openhouse:latest
     container_name: openhouse
     restart: unless-stopped
-    # host network: Spotify Connect / AirPlay discovery (mDNS) and the Cloudflare tunnel on localhost
+    stop_grace_period: 15s
+    # host network: Spotify Connect / AirPlay discovery (mDNS) and the Echos reaching the stream port
     network_mode: host
     env_file: .env
     environment:
@@ -16,3 +17,4 @@ services:
     volumes:
       - ./data:/data
       - /mnt/unraid:/mnt/unraid:ro
+      - /run/dbus:/run/dbus:ro          # shairport-sync publishes AirPlay through the host's avahi-daemon
