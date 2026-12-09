@@ -1,0 +1,18 @@
+# systemd unit for the venv install on LXC 447 (no Docker there yet).
+# Install: sudo cp deploy/openhouse.service /etc/systemd/system/ && sudo systemctl enable --now openhouse
+[Unit]
+Description=Open House (whole-house audio on Echos)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=claude
+WorkingDirectory=/opt/openhouse/app
+Environment=OPENHOUSE_ENV=/opt/openhouse/app/.env
+Environment=DATA_DIR=/opt/openhouse/data
+ExecStart=/opt/openhouse/.venv/bin/python -m openhouse
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

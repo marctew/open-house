@@ -1,0 +1,155 @@
+"""Spotify Connect (librespot) and AirPlay (shairport-sync) receivers, one per zone (spec 4.4).
+
+Each receiver is a long-running subprocess writing raw s16le 44.1k stereo PCM to stdout. Its events
+(play/pause/stop) come back through a tiny hook command that POSTs to our own local API, so a cast
+from a phone starts the zone, and stopping the cast stops it after a grace period.
+
+Both run as subprocesses inside the main container (spec 6: simpler for v1). AirPlay needs mDNS
+(avahi on the host network) for the phone to see the receiver.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import shlex
+import shutil
+import sys
+
+from .base import Source
+
+log = logging.getLogger("openhouse.sources.connect")
+
+
+class Receiver:
+    """One librespot or shairport-sync process. Its PCM goes to whichever ReceiverSource is attached."""
+
+    def __init__(self, kind: str, zone: dict, argv: list[str]) -> None:
+        self.kind = kind
+        self.zone = zone
+        self.argv = argv
+        self.proc: asyncio.subprocess.Process | None = None
+        self.task: asyncio.Task | None = None
+        self.sink: asyncio.Queue | None = None    # set while a session is using this receiver
+        self.meta: dict = {}
+
+    def start(self) -> None:
+        self.task = asyncio.create_task(self._run(), name=f"{self.kind}-{self.zone['id']}")
+
+    async def _run(self) -> None:
+        while True:
+            try:
+                log.info("%s for %s: %s", self.kind, self.zone["name"], " ".join(map(shlex.quote, self.argv)))
+                self.proc = await asyncio.create_subprocess_exec(
+                    *self.argv, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+                assert self.proc.stdout
+                while True:
+                    data = await self.proc.stdout.read(17640)
+                    if not data:
+                        break
+                    q = self.sink
+                    if q is not None:
+                        if q.full():
+                            try:
+                                q.get_nowait()
+                            except asyncio.QueueEmpty:
+                                pass
+                        q.put_nowait(data)
+                log.warning("%s for %s exited (%s)", self.kind, self.zone["name"], self.proc.returncode)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.exception("%s receiver crashed", self.kind)
+            await asyncio.sleep(5)
+
+    async def close(self) -> None:
+        if self.task:
+            self.task.cancel()
+        if self.proc and self.proc.returncode is None:
+            self.proc.kill()
+            await self.proc.wait()
+
+
+class ReceiverSource(Source):
+    live = True
+
+    def __init__(self, receiver: Receiver) -> None:
+        super().__init__()
+        self.kind = receiver.kind
+        self.receiver = receiver
+        self.q: asyncio.Queue = asyncio.Queue(maxsize=30)
+        self._rest = b""
+
+    async def start(self) -> None:
+        await super().start()
+        self.receiver.sink = self.q
+
+    async def read(self, n: int) -> bytes:
+        if not self._rest:
+            self._rest = await self.q.get()
+        out, self._rest = self._rest[:n], self._rest[n:]
+        cut = len(out) // 4 * 4
+        if cut != len(out):
+            self._rest = out[cut:] + self._rest
+            out = out[:cut]
+        return out
+
+    async def close(self) -> None:
+        if self.receiver.sink is self.q:
+            self.receiver.sink = None
+
+    def now_playing(self) -> dict:
+        m = self.receiver.meta
+        return {"title": m.get("title") or ("Spotify" if self.kind == "spotify" else "AirPlay"),
+                "artist": m.get("artist"), "album": m.get("album"), "art": m.get("art")}
+
+
+def _hook_cmd(settings, kind: str, zone_id: int) -> str:
+    """Shell command the receiver runs on events; it POSTs to /api/hooks/{kind}/{zone}."""
+    py = shlex.quote(sys.executable)
+    return f"{py} -m openhouse.hook {kind} {zone_id} --port {settings.port}"
+
+
+class ReceiverManager:
+    """Keeps one librespot and/or shairport-sync per saved zone."""
+
+    def __init__(self, settings) -> None:
+        self.s = settings
+        self.receivers: dict[tuple[str, int], Receiver] = {}
+
+    def available(self) -> dict:
+        return {"spotify": bool(self.s.spotify_enabled and shutil.which(self.s.librespot_bin)),
+                "airplay": bool(self.s.airplay_enabled and shutil.which(self.s.shairport_bin))}
+
+    def _argv(self, kind: str, zone: dict) -> list[str]:
+        name = f"Open House – {zone['name']}"
+        if kind == "spotify":
+            cache = self.s.data_dir / "librespot" / str(zone["id"])
+            cache.mkdir(parents=True, exist_ok=True)
+            return [self.s.librespot_bin, "--name", name, "--backend", "pipe", "--bitrate",
+                    str(self.s.spotify_bitrate), "--initial-volume", "100", "--volume-ctrl", "fixed",
+                    "--device-type", "speaker", "--cache", str(cache), "--disable-audio-cache",
+                    "--format", "S16", "--onevent", _hook_cmd(self.s, "spotify", zone["id"])]
+        port = 7000 + 2 * int(zone["id"])
+        hook = _hook_cmd(self.s, "airplay", zone["id"])
+        return [self.s.shairport_bin, "-a", name, "-p", str(port), "-o", "stdout",
+                "-B", f"{hook} start", "-E", f"{hook} stop"]
+
+    async def sync(self, zones: list[dict]) -> None:
+        avail = self.available()
+        want = {(k, z["id"]): z for z in zones for k in ("spotify", "airplay") if avail[k]}
+        for key in list(self.receivers):
+            if key not in want:
+                await self.receivers.pop(key).close()
+        for key, z in want.items():
+            if key not in self.receivers:
+                r = Receiver(key[0], z, self._argv(key[0], z))
+                self.receivers[key] = r
+                r.start()
+
+    def get(self, kind: str, zone_id: int) -> Receiver | None:
+        return self.receivers.get((kind, zone_id))
+
+    async def close(self) -> None:
+        for r in self.receivers.values():
+            await r.close()
+        self.receivers.clear()

@@ -6,3 +6,7 @@ spike/logs/*
 !spike/logs/results.md
 spike/hls/
 *.zip
+data/
+*.db
+.pytest_cache/
+*.egg-info/

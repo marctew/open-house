@@ -1,0 +1,18 @@
+services:
+  openhouse:
+    build:
+      context: .
+      args:
+        SPOTIFY: "${SPOTIFY_BUILD:-0}"
+    image: openhouse:latest
+    container_name: openhouse
+    restart: unless-stopped
+    # host network: Spotify Connect / AirPlay discovery (mDNS) and the Cloudflare tunnel on localhost
+    network_mode: host
+    env_file: .env
+    environment:
+      DATA_DIR: /data
+      MUSIC_ROOT: /mnt/unraid/Media/Music
+    volumes:
+      - ./data:/data
+      - /mnt/unraid:/mnt/unraid:ro

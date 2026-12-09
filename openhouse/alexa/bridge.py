@@ -1,0 +1,472 @@
+"""AlexaBridge: discovery, zones (music groups) and the play trigger (spec 4.1).
+
+The play sequence, from the spike (F4-F10):
+  1. stop the trigger Echo (and the zone's group player)            F9
+  2. back up the trigger's room-group document (once, in the DB)
+  3. write defaults[AUDIO] -> MRMG <zone group>                       F5
+  4. write implicitTargetingByType.audio = ON (separate write)        F10
+  5. read back; retry once; else fail
+  6. text command to the trigger Echo                                 F3
+  7. wait for PlaybackStarted from a group player                     F12
+  8. restore the room group (per TRIGGER_RESTORE)
+"""
+from __future__ import annotations
+
+import asyncio
+import copy
+import json
+import logging
+import time
+from dataclasses import dataclass, field
+
+from .client import WHA_TYPE, AlexaError, AlexaLoginRequired
+
+log = logging.getLogger("openhouse.alexa.bridge")
+
+OURS_PREFIX = "OH · "
+REFRESH_SECS = 15 * 60
+
+
+class ZoneNotReady(AlexaError):
+    """The Echos haven't picked up a new music group yet (F6), or playback went to the trigger alone."""
+
+
+@dataclass
+class PendingLaunch:
+    session_id: str
+    zone_id: int | None
+    expires: float
+    future: asyncio.Future
+    launch_device_id: str | None = None      # skill deviceId of the Echo that got the text command
+    multi: bool = True
+
+
+@dataclass
+class BridgeStatus:
+    connected: bool = False
+    last_error: str | None = None
+    last_refresh: float | None = None
+    trigger: dict | None = None
+    trigger_room_group: str | None = None
+    pointed_at: str | None = None            # music group the trigger room group points at now
+    notes: list[str] = field(default_factory=list)
+
+
+def _dsn_of_appliance(aid: str) -> str | None:
+    if aid.startswith("{"):
+        try:
+            return json.loads(aid).get("dsn")
+        except ValueError:
+            return None
+    return None
+
+
+def _audio_default(doc: dict) -> str | None:
+    for d in doc.get("defaults") or []:
+        if d.get("defaultType") == "AUDIO":
+            return (d.get("defaultId") or {}).get("deviceSerialNumber")
+    return None
+
+
+def _audio_mode(doc: dict) -> str | None:
+    return (doc.get("implicitTargetingByType") or {}).get("audio")
+
+
+class AlexaBridge:
+    def __init__(self, settings, db, events, client) -> None:
+        self.s = settings
+        self.db = db
+        self.events = events
+        self.client = client
+        self.status = BridgeStatus()
+        self.devices: dict[str, dict] = {}        # serial -> device (Echos and WHA groups)
+        self.music_groups: dict[str, dict] = {}   # serial -> group
+        self.room_groups: list[dict] = []
+        self.launch_lock = asyncio.Lock()
+        self.pending: PendingLaunch | None = None
+        self.player_ids: dict[str, int | None] = {}   # skill deviceId -> zone id (learned)
+        self.trigger_skill_device_id: str | None = None
+        self._tasks: list[asyncio.Task] = []
+
+    # =================================================================== lifecycle
+    async def start(self) -> None:
+        try:
+            await self.refresh()
+        except AlexaError as e:
+            self._fail("start", str(e))
+        self._tasks.append(asyncio.create_task(self._refresh_loop(), name="alexa-refresh"))
+
+    async def close(self) -> None:
+        for t in self._tasks:
+            t.cancel()
+        await self.client.close()
+
+    async def _refresh_loop(self) -> None:
+        last_gc = 0.0
+        while True:
+            await asyncio.sleep(REFRESH_SECS)
+            try:
+                await self.refresh()
+                if time.time() - last_gc > 86400:
+                    last_gc = time.time()
+                    await self.gc_zones()
+            except AlexaLoginRequired as e:
+                self._fail("refresh", str(e))
+            except AlexaError as e:
+                self._fail("refresh", str(e))
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:  # never let the loop die
+                log.exception("refresh loop")
+                self._fail("refresh", repr(e))
+
+    def _fail(self, where: str, msg: str) -> None:
+        self.status.last_error = f"{where}: {msg}"
+        self.status.connected = bool(getattr(self.client, "connected", False))
+        self.events.error(f"alexa.{where}", msg)
+        self.events.publish("alexa", **self.status_dict())
+
+    def status_dict(self) -> dict:
+        st = self.status
+        return {"connected": st.connected, "last_error": st.last_error, "last_refresh": st.last_refresh,
+                "trigger": st.trigger and {"serial": st.trigger["serial"], "name": st.trigger["name"]},
+                "trigger_room_group": st.trigger_room_group, "pointed_at": st.pointed_at,
+                "backup_pending": bool(self.db.one("SELECT 1 FROM trigger_backup")),
+                "notes": st.notes}
+
+    # =================================================================== discovery
+    async def refresh(self) -> None:
+        devices = await self.client.devices()
+        groups = await self.client.music_groups()
+        rooms = await self.client.room_groups()
+        self.status.connected = True
+        self.music_groups = {g["serial"]: g for g in groups if g.get("serial")}
+        in_any_group = {m for g in groups for m in g["members"]}
+        self.devices = {}
+        now = time.time()
+        rows = []
+        for d in devices:
+            if not d.get("serial"):
+                continue
+            d["multiroom_capable"] = d["family"] == "WHA" or d["serial"] in in_any_group
+            self.devices[d["serial"]] = d
+            rows.append((d["serial"], d["name"], d["type"], d["family"], int(d["online"]),
+                         int(d["multiroom_capable"]), json.dumps(d["members"]), now))
+        self.db.many("INSERT INTO devices(serial,name,type,family,online,multiroom_capable,members_json,last_seen) "
+                     "VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(serial) DO UPDATE SET name=excluded.name, "
+                     "type=excluded.type, family=excluded.family, online=excluded.online, "
+                     "multiroom_capable=excluded.multiroom_capable, members_json=excluded.members_json, "
+                     "last_seen=excluded.last_seen", rows)
+        for g in groups:
+            ours = g["name"].startswith(OURS_PREFIX)
+            self.db.exec("INSERT INTO alexa_groups(serial,name,members_json,ours,created_at) VALUES (?,?,?,?,?) "
+                         "ON CONFLICT(serial) DO UPDATE SET name=excluded.name, members_json=excluded.members_json",
+                         (g["serial"], g["name"], json.dumps(g["members"]), int(ours), None))
+        live = set(self.music_groups)
+        for row in self.db.all("SELECT serial FROM alexa_groups"):
+            if row["serial"] not in live:
+                self.db.exec("DELETE FROM alexa_groups WHERE serial=?", (row["serial"],))
+                self.db.exec("UPDATE zones SET alexa_group_serial=NULL WHERE alexa_group_serial=?", (row["serial"],))
+        self.room_groups = rooms
+        self._resolve_trigger()
+        self.status.last_refresh = now
+        self.status.last_error = None
+        self.events.publish("alexa", **self.status_dict())
+        self.events.publish("devices")
+
+    def _resolve_trigger(self) -> None:
+        st = self.status
+        st.notes = []
+        trig = self.find_device(self.s.trigger_device)
+        st.trigger = trig
+        st.trigger_room_group = None
+        if not trig:
+            st.notes.append(f"Trigger Echo '{self.s.trigger_device}' not found")
+            return
+        if not trig.get("multiroom_capable"):
+            st.notes.append(f"Trigger Echo '{trig['name']}' is not in any music group, so it may not be "
+                            "multi-room capable (F15)")
+        rg = self.trigger_room_group()
+        if not rg:
+            st.notes.append(f"'{trig['name']}' is not in a room group: create one in the Alexa app "
+                            "(e.g. 'Open House') containing just it")
+            return
+        st.trigger_room_group = rg["name"]
+        st.pointed_at = _audio_default(rg) if _audio_mode(rg) == "ON" else None
+
+    def find_device(self, key: str) -> dict | None:
+        if not key:
+            return None
+        if key in self.devices:
+            return self.devices[key]
+        k = key.lower()
+        for d in self.devices.values():
+            if (d.get("name") or "").lower() == k:
+                return d
+        return None
+
+    def speakers(self) -> list[dict]:
+        """Echos that can be put in a zone."""
+        return sorted((d for d in self.devices.values()
+                       if d.get("family") == "ECHO" and d.get("multiroom_capable")),
+                      key=lambda d: d["name"] or "")
+
+    def trigger_room_group(self) -> dict | None:
+        trig = self.status.trigger
+        if not trig:
+            return None
+        for g in self.room_groups:
+            dsns = {_dsn_of_appliance(a) for a in g.get("applianceIds") or []}
+            dsns |= {e.get("deviceSerialNumber") for e in g.get("dmsEndpoints") or []}
+            if trig["serial"] in dsns:
+                return g
+        return None
+
+    # =================================================================== zones
+    def group_device(self, serial: str, members: list[str] | None = None) -> dict:
+        d = self.devices.get(serial)
+        if d:
+            return d
+        g = self.music_groups.get(serial, {})
+        return {"serial": serial, "type": WHA_TYPE, "family": "WHA", "name": g.get("name", serial),
+                "members": members or g.get("members") or [], "locale": "en-GB"}
+
+    def match_group(self, members: list[str]) -> dict | None:
+        key = sorted(members)
+        exact = [g for g in self.music_groups.values() if g["members"] == key]
+        if not exact:
+            return None
+        # prefer the user's own named groups over hidden room-group ones and ours
+        exact.sort(key=lambda g: (g["name"].startswith(OURS_PREFIX), g.get("category") != "USER_CREATED_MRM"))
+        return exact[0]
+
+    async def ensure_zone(self, zone: dict) -> str | None:
+        """Music group serial for a zone (None for a single-Echo zone). Creates `OH · <name>` if needed."""
+        members = zone["members"]
+        if len(members) < 2:
+            return None
+        g = self.match_group(members)
+        if g:
+            serial = g["serial"]
+        else:
+            rg = self.trigger_room_group()
+            if not rg:
+                raise AlexaError("no trigger room group, so no space id to create music groups in")
+            space_id = rg["groupId"].rsplit(".", 1)[-1]
+            mem = []
+            for s in members:
+                d = self.devices.get(s)
+                if not d:
+                    raise AlexaError(f"unknown Echo {s}")
+                mem.append({"dsn": s, "deviceType": d["type"]})
+            name = f"{OURS_PREFIX}{zone['name']}"[:60]
+            created = await self.client.create_music_group(name, mem, space_id)
+            if not created or not created.get("serial"):
+                raise AlexaError(f"creating music group '{name}' failed")
+            serial = created["serial"]
+            created.setdefault("members", sorted(members))
+            created["category"] = "OURS"
+            self.music_groups[serial] = created
+            self.db.exec("INSERT INTO alexa_groups(serial,name,members_json,ours,created_at,last_used) "
+                         "VALUES (?,?,?,1,?,?) ON CONFLICT(serial) DO UPDATE SET created_at=excluded.created_at",
+                         (serial, name, json.dumps(sorted(members)), time.time(), time.time()))
+            log.info("created music group %s (%s) for zone %s", name, serial, zone["name"])
+            self.events.publish("zone", zone_id=zone["id"], status="preparing")
+        self.db.exec("UPDATE zones SET alexa_group_serial=? WHERE id=?", (serial, zone["id"]))
+        return serial
+
+    def zone_ready_in(self, group_serial: str | None) -> float:
+        """Seconds until a newly created group can be used (0 = ready)."""
+        if not group_serial:
+            return 0.0
+        r = self.db.one("SELECT created_at FROM alexa_groups WHERE serial=?", (group_serial,))
+        if not r or not r["created_at"]:
+            return 0.0
+        return max(0.0, r["created_at"] + self.s.zone_ready_secs - time.time())
+
+    async def gc_zones(self) -> list[str]:
+        """Delete our own music groups that no saved zone uses and that weren't used for zone_gc_days."""
+        cutoff = time.time() - self.s.zone_gc_days * 86400
+        saved = {z["alexa_group_serial"] for z in self.db.zones(saved_only=True)}
+        gone = []
+        for r in self.db.all("SELECT * FROM alexa_groups WHERE ours=1"):
+            last = r["last_used"] or r["created_at"] or 0
+            if r["serial"] in saved or last > cutoff or r["serial"] == self.status.pointed_at:
+                continue
+            if await self.client.delete_music_group(r["serial"]):
+                self.db.exec("DELETE FROM alexa_groups WHERE serial=?", (r["serial"],))
+                self.music_groups.pop(r["serial"], None)
+                gone.append(r["name"])
+        if gone:
+            log.info("gc removed music groups: %s", gone)
+        return gone
+
+    # =================================================================== trigger
+    async def _point_trigger(self, group_serial: str) -> None:
+        rg = self.trigger_room_group()
+        if not rg:
+            raise AlexaError("trigger Echo has no room group")
+        gid = rg["groupId"]
+        if not self.db.one("SELECT 1 FROM trigger_backup WHERE room_group_id=?", (gid,)):
+            self.db.exec("INSERT INTO trigger_backup(room_group_id, document_json, saved_at) VALUES (?,?,?)",
+                         (gid, json.dumps({"defaults": rg.get("defaults") or [],
+                                           "implicitTargetingByType": rg.get("implicitTargetingByType") or {}}),
+                          time.time()))
+        defaults = copy.deepcopy(rg.get("defaults") or [])
+        audio = next((d for d in defaults if d.get("defaultType") == "AUDIO"), None)
+        if audio is None:
+            audio = {"defaultType": "AUDIO", "endpointType": "MRMG", "defaultId": {}}
+            defaults.append(audio)
+        audio["endpointType"] = "MRMG"
+        audio.setdefault("defaultId", {})
+        audio["defaultId"]["deviceType"] = WHA_TYPE
+        audio["defaultId"]["deviceSerialNumber"] = group_serial
+
+        for attempt in (1, 2):
+            await self.client.update_room_group(gid, {"defaults": defaults})            # F5
+            await self.client.update_room_group(gid, {"implicitTargetingByType": {"audio": "ON"}})  # F10
+            doc = await self._reread_room_group(gid)
+            if _audio_default(doc) == group_serial and _audio_mode(doc) == "ON":
+                self.status.pointed_at = group_serial
+                return
+            log.warning("room group read-back mismatch (attempt %d): default=%s mode=%s",
+                        attempt, _audio_default(doc), _audio_mode(doc))
+        raise AlexaError("room group write didn't stick (read-back mismatch twice)")
+
+    async def _set_trigger_mode(self, mode: str) -> None:
+        rg = self.trigger_room_group()
+        if not rg:
+            return
+        await self.client.update_room_group(rg["groupId"], {"implicitTargetingByType": {"audio": mode}})
+        doc = await self._reread_room_group(rg["groupId"])
+        if _audio_mode(doc) != mode:
+            raise AlexaError(f"couldn't set trigger room group mode to {mode}")
+        if mode == "OFF":
+            self.status.pointed_at = None
+
+    async def _reread_room_group(self, gid: str) -> dict:
+        self.room_groups = await self.client.room_groups()
+        for g in self.room_groups:
+            if g.get("groupId") == gid:
+                return g
+        raise AlexaError("trigger room group vanished")
+
+    async def restore_trigger(self) -> bool:
+        """Put the trigger room group back as it was before we first pointed it. True if restored."""
+        row = self.db.one("SELECT * FROM trigger_backup")
+        if not row:
+            return False
+        orig = json.loads(row["document_json"])
+        gid = row["room_group_id"]
+        await self.client.update_room_group(gid, {"defaults": orig["defaults"]})
+        mode = (orig.get("implicitTargetingByType") or {}).get("audio") or "OFF"
+        await self.client.update_room_group(gid, {"implicitTargetingByType": {"audio": mode}})
+        doc = await self._reread_room_group(gid)
+        if _audio_default(doc) != _audio_default(orig) or _audio_mode(doc) != mode:
+            raise AlexaError("trigger room group restore didn't stick")
+        self.db.exec("DELETE FROM trigger_backup WHERE room_group_id=?", (gid,))
+        self.status.pointed_at = _audio_default(orig) if mode == "ON" else None
+        log.info("trigger room group restored")
+        self.events.publish("alexa", **self.status_dict())
+        return True
+
+    async def launch(self, zone: dict, session_id: str) -> str:
+        """Start the zone's player on our stream. Returns the player's skill deviceId."""
+        trig = self.status.trigger
+        if not trig:
+            raise AlexaError(f"trigger Echo '{self.s.trigger_device}' not found")
+        async with self.launch_lock:
+            multi = len(zone["members"]) > 1
+            target_serial = await self.ensure_zone(zone) if multi else None
+            wait = self.zone_ready_in(target_serial)
+            if wait > 0:
+                self.events.publish("zone", zone_id=zone["id"], status="preparing", ready_in=round(wait))
+                await asyncio.sleep(wait)
+
+            # 1. stop the trigger (F9) and whatever the target is playing
+            await self.client.stop(trig)
+            if multi:
+                await self.client.stop(self.group_device(target_serial, zone["members"]))
+                launch_on = trig
+                # 2-5. point the trigger's room group at the zone
+                await self._point_trigger(target_serial)
+            else:
+                echo = self.devices.get(zone["members"][0])
+                if not echo:
+                    raise AlexaError(f"unknown Echo {zone['members'][0]}")
+                launch_on = echo
+                if echo["serial"] == trig["serial"] and self.status.pointed_at:
+                    await self._set_trigger_mode("OFF")   # so the trigger plays on its own
+                elif echo["serial"] != trig["serial"]:
+                    await self.client.stop(echo)
+
+            # 6. text command, 7. wait for PlaybackStarted
+            fut = asyncio.get_running_loop().create_future()
+            self.pending = PendingLaunch(session_id, zone["id"], time.time() + self.s.launch_timeout_secs,
+                                         fut, multi=multi)
+            t0 = time.monotonic()
+            try:
+                await self.client.text_command(launch_on, self.s.trigger_phrase)
+                player_id = await asyncio.wait_for(fut, self.s.launch_timeout_secs)
+            except asyncio.TimeoutError:
+                raise AlexaError(f"no PlaybackStarted within {self.s.launch_timeout_secs:.0f}s") from None
+            finally:
+                launch_dev = self.pending.launch_device_id if self.pending else None
+                self.pending = None
+            log.info("zone %s playing on player %s after %.1fs", zone["name"], player_id[-10:],
+                     time.monotonic() - t0)
+            if multi and launch_dev and player_id == launch_dev:
+                # F6/F9: the trigger played on its own player, the group isn't routing yet
+                await self.client.stop(trig)
+                raise ZoneNotReady("playback went to the trigger Echo alone; the zone isn't ready yet")
+
+            self.player_ids[player_id] = zone["id"]
+            self.db.exec("UPDATE zones SET player_device_id=? WHERE id=?", (player_id, zone["id"]))
+            if target_serial:
+                self.db.exec("UPDATE alexa_groups SET last_used=? WHERE serial=?", (time.time(), target_serial))
+
+            # 8. restore
+            if multi and self.s.trigger_restore == "after_launch":
+                try:
+                    await self.restore_trigger()
+                except AlexaError as e:
+                    self._fail("restore", str(e))
+            return player_id
+
+    # ---- skill-side hooks ------------------------------------------------------
+    def claim_launch(self, launch_device_id: str | None) -> PendingLaunch | None:
+        """Called on LaunchRequest. Returns the pending launch the trigger registered, if any."""
+        p = self.pending
+        if p and time.time() < p.expires and not p.future.done():
+            p.launch_device_id = launch_device_id
+            if launch_device_id and self.trigger_skill_device_id is None and p.multi:
+                self.trigger_skill_device_id = launch_device_id
+            return p
+        return None
+
+    def playback_started(self, session_id: str, player_device_id: str) -> None:
+        p = self.pending
+        if p and p.session_id == session_id and not p.future.done():
+            p.future.set_result(player_device_id)
+
+    # =================================================================== controls
+    def zone_player(self, zone: dict) -> dict:
+        if len(zone["members"]) == 1:
+            d = self.devices.get(zone["members"][0])
+            if not d:
+                raise AlexaError(f"unknown Echo {zone['members'][0]}")
+            return d
+        serial = zone.get("alexa_group_serial") or (self.match_group(zone["members"]) or {}).get("serial")
+        if not serial:
+            raise AlexaError(f"zone {zone['name']} has no music group")
+        return self.group_device(serial, zone["members"])
+
+    async def stop_zone(self, zone: dict) -> None:
+        await self.client.stop(self.zone_player(zone))   # F11
+
+    async def set_volume(self, zone: dict, level: int, member: str | None = None) -> None:
+        targets = [member] if member else zone["members"]
+        for s in targets:
+            d = self.devices.get(s)
+            if d:
+                await self.client.set_volume(d, level)

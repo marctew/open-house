@@ -1,0 +1,542 @@
+"""Sessions and the play/stop/skip orchestration (spec 4.3).
+
+One Session per playing zone: source -> hub -> encoder -> /stream/{id}.mp3. Changing source or
+skipping only touches the server side; Alexa is called to start, stop, pause/resume and volume.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import secrets
+import time
+import uuid
+from collections import deque
+
+from .alexa.bridge import ZoneNotReady
+from .alexa.client import AlexaError
+from .library import store
+from .sources.connect import ReceiverManager, ReceiverSource
+from .sources.library import LibrarySource, Queue
+from .sources.radio import RadioSource
+from .stream.engine import FORMATS, Encoder, Hub
+
+log = logging.getLogger("openhouse.player")
+
+IDLE_STOP_SECS = 120          # queue ran out: stop the zone after this long
+RELAUNCH_MAX = 3              # watchdog: max relaunches ...
+RELAUNCH_WINDOW = 300         # ... per 5 minutes
+CAST_GRACE_SECS = 30          # Spotify/AirPlay: stop this long after the cast stops
+
+ACTIVE_STATES = ("launching", "playing", "idle")
+
+
+class PlayError(RuntimeError):
+    pass
+
+
+class Session:
+    def __init__(self, zone: dict | None, fmt: str, base_url: str) -> None:
+        self.id = secrets.token_urlsafe(16)          # 128-bit, unguessable (4.3)
+        self.zone = zone
+        self.fmt = fmt
+        self.base_url = base_url
+        self.source = None
+        self.state = "new"     # new|launching|playing|paused|idle|stopped|failed
+        self.error: str | None = None
+        self.player_device_id: str | None = None
+        self.clients = 0
+        self.connects = 0
+        self.created = time.time()
+        self.relaunches: deque[float] = deque()
+        self.encoder = Encoder(self.id[:8], fmt)
+        self.hub = Hub(self.id[:8], self.encoder.feed)
+        self.timers: dict[str, asyncio.Task] = {}
+
+    async def start(self) -> None:
+        await self.encoder.start()
+        self.hub.start()
+
+    def stream_url(self) -> str:
+        nonce = uuid.uuid4().hex[:12]
+        return f"{self.base_url}/stream/{self.id}.{FORMATS[self.fmt]['ext']}?t={nonce}"
+
+    def token(self) -> str:
+        return f"oh.{self.id}.{uuid.uuid4().hex[:8]}"
+
+    def cancel_timer(self, name: str) -> None:
+        t = self.timers.pop(name, None)
+        if t and not t.done():
+            t.cancel()
+
+    def set_timer(self, name: str, coro) -> None:
+        self.cancel_timer(name)
+        self.timers[name] = asyncio.create_task(coro, name=f"{name}-{self.id[:6]}")
+
+    async def close(self) -> None:
+        for n in list(self.timers):
+            self.cancel_timer(n)
+        await self.hub.close()
+        await self.encoder.close()
+
+    def info(self) -> dict:
+        src = self.source.state() if self.source else None
+        return {"id": self.id, "zone_id": self.zone and self.zone["id"], "state": self.state,
+                "error": self.error, "clients": self.clients, "source": src,
+                "player_device_id": self.player_device_id, "stalls": self.hub.stalls}
+
+
+def session_id_from_token(token: str | None) -> str | None:
+    if token and token.startswith("oh."):
+        parts = token.split(".")
+        if len(parts) >= 3:
+            return parts[1]
+    return None
+
+
+class Player:
+    def __init__(self, settings, db, events, bridge, receivers: ReceiverManager | None = None) -> None:
+        self.s = settings
+        self.db = db
+        self.events = events
+        self.bridge = bridge
+        self.receivers = receivers or ReceiverManager(settings)
+        self.sessions: dict[str, Session] = {}
+        self.by_zone: dict[int, Session] = {}
+        self.volumes: dict[int, int] = {}
+
+    # ================================================================= helpers
+    def zone(self, zone_id: int) -> dict:
+        z = self.db.zone(zone_id)
+        if not z:
+            raise PlayError(f"no zone {zone_id}")
+        return z
+
+    def default_zone(self) -> dict | None:
+        r = self.db.one("SELECT id FROM zones WHERE is_default=1")
+        return self.db.zone(r["id"]) if r else None
+
+    def _emit(self, sess: Session) -> None:
+        self.events.publish("session", **sess.info())
+        if sess.zone:
+            self.events.publish("zone_state", **self.zone_state(sess.zone["id"]))
+
+    def zone_state(self, zone_id: int) -> dict:
+        sess = self.by_zone.get(zone_id)
+        z = self.db.zone(zone_id) or {"id": zone_id}
+        ready_in = self.bridge.zone_ready_in(z.get("alexa_group_serial")) if self.bridge else 0
+        return {"zone_id": zone_id, "name": z.get("name"), "members": z.get("members"),
+                "alexa_group_serial": z.get("alexa_group_serial"), "ready_in": round(ready_in),
+                "volume": self.volumes.get(zone_id, z.get("volume")),
+                "session": sess.info() if sess else None,
+                "state": sess.state if sess else "stopped"}
+
+    async def _build_source(self, spec: dict, zone: dict | None):
+        t = spec.get("type")
+        if t == "library":
+            items = store.resolve_tracks(self.db, spec)
+            if not items:
+                raise PlayError("nothing to play")
+            q = Queue()
+            q.replace(items, start=int(spec.get("start", 0)))
+            if spec.get("shuffle"):
+                q.set_shuffle(True)
+            if spec.get("repeat") in ("off", "all", "one"):
+                q.repeat = spec["repeat"]
+            return LibrarySource(q)
+        if t == "radio":
+            if spec.get("station_id") is not None:
+                st = self.db.one("SELECT * FROM stations WHERE id=?", (spec["station_id"],))
+                if not st:
+                    raise PlayError("no such station")
+            elif spec.get("url"):
+                st = {"id": None, "name": spec.get("name") or "Radio", "url": spec["url"], "logo": None}
+            else:
+                raise PlayError("radio needs station_id or url")
+            return RadioSource(st)
+        if t in ("spotify", "airplay"):
+            if not zone:
+                raise PlayError(f"{t} needs a zone")
+            r = self.receivers.get(t, zone["id"])
+            if not r:
+                raise PlayError(f"{t} isn't running for this zone")
+            return ReceiverSource(r)
+        raise PlayError(f"unknown source type {t!r}")
+
+    def _attach_library_hooks(self, sess: Session) -> None:
+        src = sess.source
+        if isinstance(src, LibrarySource):
+            src.on_track_change = lambda tr: self._emit(sess)
+
+    # ================================================================= play / stop
+    async def play(self, zone_id: int, spec: dict) -> dict:
+        """Play a source on a zone. If the zone is already playing, the stream just switches source."""
+        zone = self.zone(zone_id)
+        sess = self.by_zone.get(zone_id)
+        mode = spec.get("mode", "replace")
+
+        # queue edits on a running library session don't replace the source
+        if mode in ("next", "add") and sess and isinstance(sess.source, LibrarySource):
+            items = store.resolve_tracks(self.db, spec)
+            was_finished = sess.source.queue.current() is None
+            sess.source.queue.add(items, next_up=(mode == "next"))
+            if was_finished or sess.state == "idle":
+                await self._restart_source(sess)
+            self._emit(sess)
+            return self.zone_state(zone_id)
+
+        source = await self._build_source(spec, zone)
+        self.db.set_setting(f"last_source:{zone_id}", {k: v for k, v in spec.items() if k != "mode"})
+        if sess and sess.state in ("launching", "playing", "idle"):
+            await self._set_source(sess, source)
+            sess.state = "playing" if sess.state == "idle" else sess.state
+            sess.cancel_timer("idle")
+            self._emit(sess)
+            return self.zone_state(zone_id)
+
+        if sess:  # paused / failed: reuse the stream, relaunch Alexa
+            await self._set_source(sess, source)
+        else:
+            sess = await self._new_session(zone, source)
+        self._start_launch(sess)
+        return self.zone_state(zone_id)
+
+    async def _new_session(self, zone: dict | None, source) -> Session:
+        sess = Session(zone, self.s.output_format, self.s.public_base_url)
+        await sess.start()
+        sess.hub.on_source_end = lambda: self._on_source_end(sess)
+        self.sessions[sess.id] = sess
+        if zone:
+            old = self.by_zone.get(zone["id"])
+            if old and old is not sess:
+                await self._drop_session(old)
+            self.by_zone[zone["id"]] = sess
+        await self._set_source(sess, source)
+        self.db.exec("INSERT INTO sessions(id, zone_id, source_type, state, started_at) VALUES (?,?,?,?,?)",
+                     (sess.id, zone and zone["id"], source.kind, "new", time.time()))
+        return sess
+
+    async def _set_source(self, sess: Session, source) -> None:
+        sess.source = source
+        self._attach_library_hooks(sess)
+        # on-demand start (4.3): library sources start pulling when the Echo connects
+        sess.hub.pulling = source.live or sess.clients > 0
+        await sess.hub.set_source(source)
+
+    async def _restart_source(self, sess: Session) -> None:
+        """Start the current source again from the queue position (after the queue ran out, or edits)."""
+        src = sess.source
+        if isinstance(src, LibrarySource):
+            src = LibrarySource(src.queue)
+        elif isinstance(src, RadioSource):
+            src = RadioSource(src.station)
+        if src is not None:
+            await self._set_source(sess, src)
+        if sess.state == "idle":
+            sess.state = "playing"
+        sess.cancel_timer("idle")
+
+    def _start_launch(self, sess: Session) -> None:
+        sess.state = "launching"
+        sess.error = None
+        self._emit(sess)
+        sess.set_timer("launch", self._launch(sess))
+
+    async def _launch(self, sess: Session, attempt: int = 1) -> None:
+        zone = sess.zone
+        if not zone:
+            return
+        try:
+            player_id = await self.bridge.launch(zone, sess.id)
+            sess.player_device_id = player_id
+            sess.state = "playing"
+            self.db.exec("UPDATE sessions SET state='playing' WHERE id=?", (sess.id,))
+        except ZoneNotReady as e:
+            if attempt == 1:
+                log.info("zone %s not ready, retrying in %ss", zone["name"], self.s.zone_ready_secs)
+                self.events.publish("zone", zone_id=zone["id"], status="preparing",
+                                    ready_in=self.s.zone_ready_secs)
+                await asyncio.sleep(self.s.zone_ready_secs)
+                return await self._launch(sess, attempt + 1)
+            sess.state, sess.error = "failed", str(e)
+            self.events.error("launch", str(e), zone=zone["name"])
+        except AlexaError as e:
+            sess.state, sess.error = "failed", str(e)
+            self.events.error("launch", str(e), zone=zone["name"])
+        except Exception as e:
+            log.exception("launch failed")
+            sess.state, sess.error = "failed", repr(e)
+            self.events.error("launch", repr(e), zone=zone["name"])
+        self._emit(sess)
+
+    async def stop(self, zone_id: int) -> dict:
+        sess = self.by_zone.get(zone_id)
+        zone = self.zone(zone_id)
+        if sess:
+            sess.state = "stopped"     # before the Alexa stop, so the watchdog stays quiet
+            sess.cancel_timer("launch")
+        try:
+            await self.bridge.stop_zone(zone)
+        except AlexaError as e:
+            self.events.error("stop", str(e), zone=zone["name"])
+        if sess:
+            await self._drop_session(sess)
+        await self._maybe_restore()
+        self.events.publish("zone_state", **self.zone_state(zone_id))
+        return self.zone_state(zone_id)
+
+    async def stop_all(self) -> None:
+        for zid in list(self.by_zone):
+            await self.stop(zid)
+
+    async def _drop_session(self, sess: Session) -> None:
+        sess.state = "stopped"
+        self.sessions.pop(sess.id, None)
+        if sess.zone and self.by_zone.get(sess.zone["id"]) is sess:
+            del self.by_zone[sess.zone["id"]]
+        self.db.exec("UPDATE sessions SET state='stopped', stopped_at=? WHERE id=?", (time.time(), sess.id))
+        await sess.close()
+        self._emit(sess)
+
+    async def _maybe_restore(self) -> None:
+        if self.s.trigger_restore != "on_stop":
+            return
+        if any(s.state in ("launching", "playing", "idle", "paused") for s in self.sessions.values()):
+            return
+        try:
+            await self.bridge.restore_trigger()
+        except AlexaError as e:
+            self.events.error("restore", str(e))
+
+    async def pause(self, zone_id: int) -> dict:
+        sess = self.by_zone.get(zone_id)
+        if not sess:
+            return self.zone_state(zone_id)
+        sess.state = "paused"
+        try:
+            await self.bridge.stop_zone(self.zone(zone_id))
+        except AlexaError as e:
+            self.events.error("pause", str(e))
+        self._emit(sess)
+        return self.zone_state(zone_id)
+
+    async def resume(self, zone_id: int) -> dict:
+        sess = self.by_zone.get(zone_id)
+        if not sess:
+            last = self.db.get_setting(f"last_source:{zone_id}")
+            if not last:
+                raise PlayError("nothing to resume")
+            return await self.play(zone_id, last)
+        if sess.state in ("paused", "failed", "stopped"):
+            if sess.source and sess.source.live:
+                await self._set_source(sess, await self._rebuild_live(sess))
+            self._start_launch(sess)
+        return self.zone_state(zone_id)
+
+    async def _rebuild_live(self, sess: Session):
+        src = sess.source
+        if isinstance(src, RadioSource):
+            return RadioSource(src.station)
+        return src
+
+    async def next(self, zone_id: int) -> dict:
+        sess = self.by_zone.get(zone_id)
+        if sess and sess.source and await sess.source.next():
+            sess.hub.flush()
+            self._emit(sess)
+        return self.zone_state(zone_id)
+
+    async def previous(self, zone_id: int) -> dict:
+        sess = self.by_zone.get(zone_id)
+        if sess and sess.source and await sess.source.previous():
+            sess.hub.flush()
+            if sess.state == "idle":
+                await self._restart_source(sess)
+            self._emit(sess)
+        return self.zone_state(zone_id)
+
+    async def jump(self, zone_id: int, queue_index: int) -> dict:
+        sess = self.by_zone.get(zone_id)
+        if sess and isinstance(sess.source, LibrarySource):
+            sess.source.queue.jump(queue_index)
+            sess.hub.flush()
+            if sess.state == "idle":
+                await self._restart_source(sess)
+            self._emit(sess)
+        return self.zone_state(zone_id)
+
+    async def set_queue_mode(self, zone_id: int, shuffle: bool | None = None, repeat: str | None = None) -> dict:
+        sess = self.by_zone.get(zone_id)
+        if sess and isinstance(sess.source, LibrarySource):
+            q = sess.source.queue
+            if shuffle is not None:
+                q.set_shuffle(shuffle)
+            if repeat in ("off", "all", "one"):
+                q.repeat = repeat
+                q.version += 1
+            self._emit(sess)
+        return self.zone_state(zone_id)
+
+    def queue(self, zone_id: int) -> list[dict]:
+        sess = self.by_zone.get(zone_id)
+        if sess and isinstance(sess.source, LibrarySource):
+            return sess.source.queue.as_list()
+        return []
+
+    async def set_volume(self, zone_id: int, level: int, member: str | None = None) -> dict:
+        zone = self.zone(zone_id)
+        await self.bridge.set_volume(zone, level, member)
+        if not member:
+            self.volumes[zone_id] = level
+            self.db.exec("UPDATE zones SET volume=? WHERE id=?", (level, zone_id))
+        self.events.publish("zone_state", **self.zone_state(zone_id))
+        return self.zone_state(zone_id)
+
+    # ================================================================= source end / idle
+    def _on_source_end(self, sess: Session) -> None:
+        if sess.state != "playing":
+            return
+        sess.state = "idle"
+        self._emit(sess)
+
+        async def idle_stop():
+            await asyncio.sleep(IDLE_STOP_SECS)
+            if sess.state == "idle" and sess.zone:
+                log.info("zone %s idle for %ss, stopping", sess.zone["name"], IDLE_STOP_SECS)
+                await self.stop(sess.zone["id"])
+        sess.set_timer("idle", idle_stop())
+
+    # ================================================================= stream connections
+    def get_session(self, sid: str) -> Session | None:
+        return self.sessions.get(sid)
+
+    def on_connect(self, sess: Session) -> None:
+        sess.clients += 1
+        sess.connects += 1
+        sess.cancel_timer("watchdog")
+        sess.hub.pulling = True
+        if sess.state in ("paused", "launching", "new", "failed"):
+            sess.state = "playing"
+        self._emit(sess)
+
+    def on_disconnect(self, sess: Session) -> None:
+        sess.clients = max(0, sess.clients - 1)
+        if sess.clients == 0:
+            sess.hub.pulling = bool(sess.source and sess.source.live)
+            if sess.state in ("playing", "idle") and sess.zone:
+                sess.set_timer("watchdog", self._watchdog(sess))
+        self._emit(sess)
+
+    async def _watchdog(self, sess: Session) -> None:
+        """F12: a dropped stream doesn't come back by itself. Relaunch unless the stop was deliberate."""
+        await asyncio.sleep(self.s.watchdog_grace_secs)
+        if sess.clients or sess.state not in ("playing", "idle") or sess.id not in self.sessions:
+            return
+        now = time.time()
+        while sess.relaunches and now - sess.relaunches[0] > RELAUNCH_WINDOW:
+            sess.relaunches.popleft()
+        if len(sess.relaunches) >= RELAUNCH_MAX:
+            sess.state, sess.error = "failed", "stream kept dropping; gave up relaunching"
+            self.events.error("watchdog", sess.error, zone=sess.zone["name"])
+            self._emit(sess)
+            return
+        sess.relaunches.append(now)
+        log.warning("zone %s stream dropped, relaunching (%d/%d)", sess.zone["name"],
+                    len(sess.relaunches), RELAUNCH_MAX)
+        sess.state = "launching"
+        self._emit(sess)
+        await self._launch(sess)
+
+    # ================================================================= skill hooks
+    async def skill_launch(self, device_id: str | None) -> Session | None:
+        """LaunchRequest / PlayIntent: which session should this Echo play?"""
+        p = self.bridge.claim_launch(device_id) if self.bridge else None
+        if p:
+            return self.sessions.get(p.session_id)
+        # a voice launch: the session this player last played, else the default zone's
+        for s in self.sessions.values():
+            if s.player_device_id and s.player_device_id == device_id:
+                return s
+        zid = self.bridge.player_ids.get(device_id) if self.bridge else None
+        zone = self.db.zone(zid) if zid else self.default_zone()
+        if zone and zone["id"] in self.by_zone:
+            return self.by_zone[zone["id"]]
+        spec = (zone and self.db.get_setting(f"last_source:{zone['id']}")) or \
+            self.db.get_setting("voice_default_source") or {"type": "radio", "station_id": self._first_station()}
+        try:
+            source = await self._build_source(spec, zone)
+        except PlayError:
+            return None
+        # A voice launch plays wherever Alexa routed it; we don't drive Alexa here.
+        sess = await self._new_session(zone if zone and zone["id"] not in self.by_zone else None, source)
+        sess.state = "launching"
+        sess.player_device_id = device_id
+        return sess
+
+    def _first_station(self) -> int | None:
+        r = self.db.one("SELECT id FROM stations ORDER BY sort, id LIMIT 1")
+        return r and r["id"]
+
+    def skill_event(self, kind: str, token: str | None, device_id: str | None) -> Session | None:
+        sid = session_id_from_token(token)
+        sess = self.sessions.get(sid) if sid else None
+        if kind == "PlaybackStarted":
+            if sess and self.bridge:
+                self.bridge.playback_started(sess.id, device_id or "")
+            if sess:
+                sess.player_device_id = device_id
+                if sess.state in ("launching", "paused", "new"):
+                    sess.state = "playing"
+                self._emit(sess)
+        elif kind == "PlaybackStopped":
+            # someone said "Alexa, stop" or started something else on these Echos: don't fight it
+            if sess and sess.state in ("playing", "idle", "launching"):
+                sess.state = "paused"
+                sess.cancel_timer("watchdog")
+                self._emit(sess)
+        elif kind == "PlaybackFinished":
+            # F12: a dropped live stream reports Finished; the disconnect watchdog relaunches
+            if sess and sess.state in ("playing", "idle") and sess.clients == 0 and sess.zone:
+                sess.set_timer("watchdog", self._watchdog(sess))
+        return sess
+
+    async def skill_pause(self, token: str | None, device_id: str | None) -> None:
+        sid = session_id_from_token(token)
+        sess = self.sessions.get(sid) if sid else None
+        if sess is None:
+            sess = next((s for s in self.sessions.values() if s.player_device_id == device_id), None)
+        if sess:
+            sess.state = "paused"
+            sess.cancel_timer("watchdog")
+            self._emit(sess)
+
+    def session_for_device(self, token: str | None, device_id: str | None) -> Session | None:
+        sid = session_id_from_token(token)
+        if sid and sid in self.sessions:
+            return self.sessions[sid]
+        return next((s for s in self.sessions.values() if s.player_device_id == device_id), None)
+
+    # ================================================================= receivers (Spotify/AirPlay)
+    async def receiver_event(self, kind: str, zone_id: int, event: str, meta: dict) -> None:
+        r = self.receivers.get(kind, zone_id)
+        if r:
+            r.meta.update({k: v for k, v in meta.items() if v})
+        sess = self.by_zone.get(zone_id)
+        playing_this = sess and sess.source and sess.source.kind == kind
+        if event in ("playing", "started", "start", "track_changed"):
+            if not playing_this or sess.state not in ("launching", "playing"):
+                await self.play(zone_id, {"type": kind})
+            elif sess:
+                sess.cancel_timer("cast_grace")
+                self._emit(sess)
+        elif event in ("paused", "stopped", "stop", "session_disconnected") and playing_this:
+            async def grace():
+                await asyncio.sleep(CAST_GRACE_SECS)
+                cur = self.by_zone.get(zone_id)
+                if cur is sess and sess.source and sess.source.kind == kind:
+                    await self.stop(zone_id)
+            sess.set_timer("cast_grace", grace())
+
+    async def close(self) -> None:
+        for s in list(self.sessions.values()):
+            await s.close()
+        await self.receivers.close()

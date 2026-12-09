@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "openhouse"
+version = "0.1.0"
+description = "Whole-house audio on Alexa Echos: self-hosted sources, server-side queue, zones in sync."
+requires-python = ">=3.12"
+dependencies = [
+  "fastapi>=0.115",
+  "uvicorn[standard]>=0.32",
+  "python-dotenv>=1.0",
+  "alexapy>=1.40",
+  "cryptography>=43",
+  "certifi",
+  "httpx>=0.27",
+  "mutagen>=1.47",
+  "aiomqtt>=2.3",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pytest-asyncio>=0.24"]
+
+[project.scripts]
+oh = "openhouse.cli:main"
+openhouse = "openhouse.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["openhouse*"]
+
+[tool.setuptools.package-data]
+openhouse = ["web/*", "web/**/*"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
