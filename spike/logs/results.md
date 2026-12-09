@@ -95,3 +95,20 @@ ordinary group each, so the groups are a fixed partition. Whole-house sync needs
 - So: **choosing the zone per play works**: set the trigger Echo's room-group default to the target
   music group (ON), launch, and restore it when stopped. alexapy can also create and delete music groups
   (`create_multiroom_music_group`, `/api/wholeHomeAudio/v2/groups`), so ad-hoc zones are possible too.
+
+
+### ✅ One-off zone created from code (21:48–21:50)
+- `create_multiroom_music_group("OH Zone", [Gaming Room, Upper Hallway], space_id=<TestGroup spaceId>)`
+  took 2.2 s, and the group showed as online in the device list.
+- Pointed TestGroup's default at it (ON) and launched on Gaming Room:
+  - at +3 s and +23 s after creation → Gaming Room **alone** (the Echos hadn't picked up the group yet)
+  - at about +60 s → new group player (VGNS…), **Gaming Room + Upper Hallway in sync** (Marc)
+- So **an API-created group needs 25–60 s before the Echos use it**. Build: keep zones created
+  ahead of time (and reuse them), or accept about a minute's delay for a brand-new combination. Pointing
+  at an existing group takes effect within seconds.
+- Cleanup: stop to the OH Zone device → PlaybackStopped. Restored TestGroup (default + OFF, separate
+  writes). `delete_multiroom_music_group` → True; groups back to Everywhere/TestGroup/Upstairs.
+- **alexapy bug (UK):** `/api/endpoints` returns `https://eu-api-alexa.amazon.co.uk`, which isn't in
+  alexapy's allowed `ALEXA_API_BASE` hosts, so every wholeHomeAudio call raises "Unexpected Alexa
+  website API endpoint". Workaround: `login._alexa_api_url = "https://eu-api-alexa.amazon.com"`. Worth
+  reporting upstream.
