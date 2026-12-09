@@ -186,7 +186,10 @@ class Player:
             return self.zone_state(zone_id)
 
         source = await self._build_source(spec, zone)
-        self.db.set_setting(f"last_source:{zone_id}", {k: v for k, v in spec.items() if k != "mode"})
+        saved = {k: v for k, v in spec.items() if k != "mode"}
+        self.db.set_setting(f"last_source:{zone_id}", saved)
+        if spec.get("type") == "library":
+            self.db.set_setting(f"last_library:{zone_id}", saved)   # HA "Library (last played)"
         if sess and sess.state in ("launching", "playing", "idle"):
             await self._set_source(sess, source)
             sess.state = "playing" if sess.state == "idle" else sess.state

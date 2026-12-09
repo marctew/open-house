@@ -205,11 +205,6 @@ class MqttBridge:
     async def _on_event(self, ev: dict) -> None:
         t = ev["type"]
         if t == "zone_state" and ev.get("zone_id") in self._zone_ids:
-            src = ((ev.get("session") or {}).get("source") or {})
-            if src.get("type") == "library":
-                spec = self.ctx.db.get_setting(f"last_source:{ev['zone_id']}")
-                if spec and spec.get("type") == "library":
-                    self.ctx.db.set_setting(f"last_library:{ev['zone_id']}", spec)
             await self.publish_zone(ev["zone_id"])
         elif t == "zones":
             await self.discovery()
