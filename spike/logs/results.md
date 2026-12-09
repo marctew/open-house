@@ -125,3 +125,12 @@ ordinary group each, so the groups are a fixed partition. Whole-house sync needs
 - **New group, idle trigger:** at +3.9 s → trigger alone. At +28 s → group player, in sync. So a new group
   needs between 4 and 28 s. Repointing to an existing group is effective straight away.
 - Cleanup: TestGroup restored (default 077369e5…, OFF); OH Zone / B / C deleted.
+
+### Reusing existing groups (21:58–22:02)
+- Recreating a deleted combination (Gaming Room + Upper Hallway) counts as a **new** group: launch at +2.8 s
+  → trigger alone. Amazon doesn't remember combinations.
+- Once it existed: stop trigger → launch → group player I7TT… (both in sync).
+- Repointing between existing groups, launch to PlaybackStarted about 2 s each:
+  Upstairs → player DDWC… (**all 4 Upstairs Echos**, confirmed on a second run), back to OH Zone →
+  **the same I7TT… player as before**. Each group keeps a stable player id.
+- Cleanup: Upstairs stopped, TestGroup restored (077369e5…, OFF), OH Zone deleted.
