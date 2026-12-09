@@ -1,8 +1,9 @@
 """Spotify Connect (librespot) and AirPlay (shairport-sync) receivers, one per zone (spec 4.4).
 
-Each receiver is a long-running subprocess writing raw s16le 44.1k stereo PCM to stdout. Its events
-(play/pause/stop) come back through a tiny hook command that POSTs to our own local API, so a cast
-from a phone starts the zone, and stopping the cast stops it after a grace period.
+Each receiver is a long-running subprocess writing raw s16le 44.1k stereo PCM to stdout, only while
+something is playing. PCM starting to arrive starts the zone; a few seconds without it counts as a
+pause, and the zone stops after a grace period. A tiny hook command (POSTing to our own local API)
+also reports play/pause events and track metadata where the receiver supports it.
 
 Both run as subprocesses inside the main container (spec 6: simpler for v1). AirPlay needs mDNS
 (avahi on the host network) for the phone to see the receiver.
@@ -19,6 +20,8 @@ from .base import Source
 
 log = logging.getLogger("openhouse.sources.connect")
 
+IDLE_SECS = 3.0     # no PCM for this long = the phone paused or disconnected
+
 
 class Receiver:
     """One librespot or shairport-sync process. Its PCM goes to whichever ReceiverSource is attached."""
@@ -31,9 +34,34 @@ class Receiver:
         self.task: asyncio.Task | None = None
         self.sink: asyncio.Queue | None = None    # set while a session is using this receiver
         self.meta: dict = {}
+        self.on_activity = None       # callback(kind, zone_id, "start"|"stop"), set by the manager
+        self.active = False           # PCM has been arriving recently
+        self._last = 0.0
+        self._watch: asyncio.Task | None = None
 
     def start(self) -> None:
         self.task = asyncio.create_task(self._run(), name=f"{self.kind}-{self.zone['id']}")
+        self._watch = asyncio.create_task(self._watchdog(), name=f"{self.kind}-{self.zone['id']}-watch")
+
+    def _fire(self, event: str) -> None:
+        log.info("%s for %s: audio %s", self.kind, self.zone["name"], "started" if event == "start" else "stopped")
+        if self.on_activity:
+            self.on_activity(self.kind, int(self.zone["id"]), event)
+
+    def _seen_data(self) -> None:
+        # The receivers only write PCM while something is playing, so audio arriving is the most reliable
+        # "a phone is casting" signal (shairport's session hooks proved unreliable on real iPhones).
+        self._last = asyncio.get_running_loop().time()
+        if not self.active:
+            self.active = True
+            self._fire("start")
+
+    async def _watchdog(self) -> None:
+        while True:
+            await asyncio.sleep(1)
+            if self.active and asyncio.get_running_loop().time() - self._last > IDLE_SECS:
+                self.active = False
+                self._fire("stop")
 
     async def _run(self) -> None:
         while True:
@@ -46,6 +74,7 @@ class Receiver:
                     data = await self.proc.stdout.read(17640)
                     if not data:
                         break
+                    self._seen_data()
                     q = self.sink
                     if q is not None:
                         if q.full():
@@ -62,8 +91,9 @@ class Receiver:
             await asyncio.sleep(5)
 
     async def close(self) -> None:
-        if self.task:
-            self.task.cancel()
+        for t in (self.task, self._watch):
+            if t:
+                t.cancel()
         if self.proc and self.proc.returncode is None:
             self.proc.kill()
             await self.proc.wait()
@@ -123,6 +153,7 @@ class ReceiverManager:
     def __init__(self, settings) -> None:
         self.s = settings
         self.receivers: dict[tuple[str, int], Receiver] = {}
+        self.on_activity = None       # set by the Player
 
     def available(self) -> dict:
         return {"spotify": bool(self.s.spotify_enabled and shutil.which(self.s.librespot_bin)),
@@ -155,6 +186,7 @@ class ReceiverManager:
         for key, z in want.items():
             if key not in self.receivers:
                 r = Receiver(key[0], z, self._argv(key[0], z))
+                r.on_activity = lambda *a: self.on_activity and self.on_activity(*a)
                 self.receivers[key] = r
                 r.start()
 

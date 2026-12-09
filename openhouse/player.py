@@ -100,6 +100,7 @@ class Player:
         self.events = events
         self.bridge = bridge
         self.receivers = receivers or ReceiverManager(settings)
+        self.receivers.on_activity = self._receiver_activity
         self.sessions: dict[str, Session] = {}
         self.by_zone: dict[int, Session] = {}
         self.volumes: dict[int, int] = {}
@@ -527,6 +528,17 @@ class Player:
         return next((s for s in self.sessions.values() if s.player_device_id == device_id), None)
 
     # ================================================================= receivers (Spotify/AirPlay)
+    def _receiver_activity(self, kind: str, zone_id: int, event: str) -> None:
+        sess = self.by_zone.get(zone_id)
+        playing_this = bool(sess and sess.source and sess.source.kind == kind
+                            and sess.state in ("launching", "playing"))
+        if event == "start" and playing_this:
+            sess.cancel_timer("cast_grace")
+            return
+        task = asyncio.create_task(self.receiver_event(kind, zone_id, event, {}), name=f"{kind}-{zone_id}-activity")
+        task.add_done_callback(lambda t: t.cancelled() or not t.exception()
+                               or log.error("%s activity for zone %s failed: %s", kind, zone_id, t.exception()))
+
     async def receiver_event(self, kind: str, zone_id: int, event: str, meta: dict) -> None:
         r = self.receivers.get(kind, zone_id)
         if r:

@@ -566,6 +566,7 @@ def create_app(settings=None, client=None, verifier=None, start_background: bool
             raise HTTPException(403)
         if kind not in ("spotify", "airplay"):
             raise HTTPException(404)
+        log.info("hook %s zone %s: %s", kind, zone_id, body.get("event"))
         await ctx.player.receiver_event(kind, zone_id, body.get("event", ""), body)
         return {"ok": True}
 
