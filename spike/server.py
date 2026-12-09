@@ -51,6 +51,26 @@ STATE = {
     "counter": 0,
 }
 HUBS: dict[str, audio.Hub] = {}
+
+
+def _make_art(size: int = 600) -> bytes:
+    """Plain 600x600 PNG for the Echo Show tile: dark background, warm diagonal band."""
+    import struct
+    import zlib
+    rows = []
+    for y in range(size):
+        row = bytearray([0])
+        for x in range(size):
+            d = abs((x + y) - size)
+            row += bytes((232, 120, 52)) if d < size // 6 else bytes((22, 24, 32))
+        rows.append(bytes(row))
+    def chunk(t, d):
+        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(b"".join(rows), 9)) + chunk(b"IEND", b""))
+
+
+ART_PNG = _make_art()
 ACTIVE: dict[str, dict] = {}
 
 
@@ -112,6 +132,8 @@ STREAMS = {
 
 @app.api_route("/stream/{name}", methods=["GET", "HEAD"])
 async def stream(name: str, request: Request):
+    if name == "art.png":
+        return Response(ART_PNG, media_type="image/png", headers={"Cache-Control": "max-age=86400"})
     if name.endswith(".m3u8") or name.endswith(".ts"):
         return await hls_file(name, request)
     if name not in STREAMS:

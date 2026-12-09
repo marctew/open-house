@@ -1,0 +1,173 @@
+# Open House spike: runbook
+
+Server side is done: LXC `openhouse` (447, 192.168.4.103), `/opt/openhouse/spike`,
+systemd `openhouse-spike.service`, port 8780, public at `https://openhouse.marctew.com`
+(tunnel exposes `/stream/*` and `/skill` only).
+
+What's left is the Amazon/AWS side, then the tests.
+
+> **Read `docs/mrps_reference.md` §10 first.** Amazon's docs (as far as we could reach them)
+> say self-built music skills are "US English only" in places and list en-GB in others,
+> and radio skills are partner-only. Step 3 below is the real test of that: if SMAPI
+> rejects the en-GB music manifest, try en-US (see "If en-GB is refused").
+
+---
+
+## 0. One-time tooling (on your machine or the LXC)
+
+```bash
+npm i -g ask-cli
+```
+
+```bash
+ask configure
+```
+
+Pick "yes" to link an AWS profile. The developer account must be the same Amazon
+account your Echos are registered to.
+
+## 1. Lambda proxy (eu-west-1)
+
+```bash
+cd spike/lambda && zip -j ../../openhouse-proxy.zip handler.py && cd ../..
+```
+
+```bash
+aws iam create-role --role-name openhouse-spike-lambda \
+  --assume-role-policy-document '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"lambda.amazonaws.com"},"Action":"sts:AssumeRole"}]}'
+```
+
+```bash
+aws iam attach-role-policy --role-name openhouse-spike-lambda \
+  --policy-arn arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+```
+
+Grab the secret from the LXC (`grep OPENHOUSE_SECRET /opt/openhouse/spike/.env`), then:
+
+```bash
+aws lambda create-function --region eu-west-1 --function-name openhouse-spike-proxy \
+  --runtime python3.12 --handler handler.lambda_handler --timeout 6 --memory-size 128 \
+  --role arn:aws:iam::<AWS_ACCOUNT_ID>:role/openhouse-spike-lambda \
+  --zip-file fileb://openhouse-proxy.zip \
+  --environment "Variables={UPSTREAM_URL=https://openhouse.marctew.com/skill,SECRET=<OPENHOUSE_SECRET>,SKILL_ID=}"
+```
+
+`SKILL_ID` stays empty until step 2 gives you the skill id; the handler skips the check
+while it's empty.
+
+## 2. Create the music skill
+
+Edit `spike/skill/music/skill.json`: replace `<AWS_ACCOUNT_ID>` in both ARNs.
+
+```bash
+ask smapi create-skill-for-vendor --manifest "file:spike/skill/music/skill.json"
+```
+
+Note the `skillId`. Check it built:
+
+```bash
+ask smapi get-skill-status -s <SKILL_ID>
+```
+
+Allow Alexa to invoke the Lambda, with skill-id verification:
+
+```bash
+aws lambda add-permission --region eu-west-1 --function-name openhouse-spike-proxy \
+  --statement-id alexa-music --action lambda:InvokeFunction \
+  --principal alexa-connectedhome.amazon.com --event-source-token <SKILL_ID>
+```
+
+> Music skills are invoked by the `alexa-connectedhome.amazon.com` principal in the
+> samples we found. If invocations don't arrive (CloudWatch shows nothing), add a second
+> permission with `--principal alexa-appkit.amazon.com` and the same token.
+
+Then set the id on the Lambda:
+
+```bash
+aws lambda update-function-configuration --region eu-west-1 --function-name openhouse-spike-proxy \
+  --environment "Variables={UPSTREAM_URL=https://openhouse.marctew.com/skill,SECRET=<OPENHOUSE_SECRET>,SKILL_ID=<SKILL_ID>}"
+```
+
+## 3. Catalogue
+
+```bash
+ask smapi create-catalog --title "Open House playlists" --type AMAZON.MusicPlaylist --usage AlexaMusic.Catalog.MusicPlaylist
+```
+
+```bash
+ask smapi upload-catalog -c <CATALOG_ID> -f spike/skill/music/catalog.json
+```
+
+```bash
+ask smapi list-uploads-for-catalog -c <CATALOG_ID>
+```
+
+Wait for `SUCCEEDED` (if `FAILED`, `get-content-upload-by-id` gives a log URL; paste it to me).
+
+```bash
+ask smapi associate-catalog-with-skill -s <SKILL_ID> -c <CATALOG_ID>
+```
+
+If the playlist type is refused, repeat with `--type AMAZON.MusicGroup --usage
+AlexaMusic.Catalog.MusicGroup` and `catalog_musicgroup_fallback.json`, and note it.
+
+## 4. Enable it for testing
+
+```bash
+ask smapi set-skill-enablement -s <SKILL_ID> -g development
+```
+
+Then in the Alexa app: More → Skills & Games → Your Skills → Dev → Open House → Enable.
+Catalogue ingestion can take a while before voice resolves; the server log will show
+GetPlayableContent as soon as Alexa reaches us.
+
+### If en-GB is refused
+
+Copy `skill.json`, change every `en-GB` to `en-US`, `distributionCountries` to `["US"]`,
+catalogue locales to `US`, and try again. An en-US skill won't help on UK Echos for the
+real build, but it tells us whether the blocker is the locale or the account.
+
+## 5. Radio fallback (only if the music skill can't do live/groups)
+
+Same flow with `spike/skill/radio/skill.json`, catalogue type `AMAZON.BroadcastChannel` /
+usage `AlexaMusic.Catalog.BroadcastChannel`, file `spike/skill/radio/catalog.json`.
+Expect this to be refused (partner-only per docs). Record the error either way.
+
+---
+
+## Running the tests
+
+On the LXC (`ssh openhouse`, `cd /opt/openhouse/spike`, `source ../.venv/bin/activate`):
+
+| What | Command |
+|---|---|
+| Watch skill traffic | `tail -f logs/server.log` |
+| Full JSON | `jq . logs/skill_requests.jsonl` |
+| Stream fetches | `jq -c 'select(.event!="head") | {iso,event,path,ip,ua,seconds}' logs/connections.jsonl` |
+| Who's connected now | `curl -s localhost:8780/control/status \| jq` |
+| Change Initiate stream | `curl -s localhost:8780/control/initiate -d '{"path":"/stream/test.aac"}'` |
+| Long duration variant | `curl -s localhost:8780/control/initiate -d '{"duration":"long"}'` |
+| Silence (test D, live switch) | `curl -s localhost:8780/control/source -d '{"mode":"silence"}'` / `'{"mode":"audio"}'` |
+
+Initiate defaults to **`/stream/test.mp3`, no duration**. MP3 is on Amazon's
+documented format list and raw ADTS AAC isn't, so start with the one most likely to
+work, then try `test.aac`, `test.m4a` and `live.m3u8` for the "AAC vs MP3" row.
+
+alexapy: fill `AMAZON_*` in `.env`, then
+
+```bash
+python trigger.py devices
+```
+
+```bash
+python trigger.py say --device "Kitchen Echo" "play music from open house on Downstairs"
+```
+
+```bash
+python trigger.py timeit --device "Kitchen Echo" --runs 5 "play music from open house"
+```
+
+Phrasing: there's no invocation name on music skills, only the alias "open house".
+Amazon's own example is "play X **from** <alias>"; try "on" too and record which works.
+
+Results go in `logs/results.md`.

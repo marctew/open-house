@@ -1,0 +1,39 @@
+{
+  "type": "AMAZON.MusicGroup",
+  "version": 2.0,
+  "locales": [
+    {
+      "country": "GB",
+      "language": "en"
+    }
+  ],
+  "entities": [
+    {
+      "id": "openhouse.artist.main",
+      "names": [
+        {
+          "language": "en",
+          "value": "Open House"
+        }
+      ],
+      "popularity": {
+        "default": 100
+      },
+      "lastUpdatedTime": "2026-12-09T00:00:00.000Z",
+      "locales": [
+        {
+          "country": "GB",
+          "language": "en"
+        }
+      ],
+      "alternateNames": [
+        {
+          "language": "en",
+          "values": [
+            "the open house band"
+          ]
+        }
+      ]
+    }
+  ]
+}

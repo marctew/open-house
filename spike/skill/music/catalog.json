@@ -1,0 +1,121 @@
+{
+  "type": "AMAZON.MusicPlaylist",
+  "version": 2.0,
+  "locales": [
+    {
+      "country": "GB",
+      "language": "en"
+    }
+  ],
+  "entities": [
+    {
+      "id": "openhouse.live.main",
+      "names": [
+        {
+          "language": "en",
+          "value": "Open House"
+        }
+      ],
+      "popularity": {
+        "default": 100
+      },
+      "lastUpdatedTime": "2026-12-09T00:00:00.000Z",
+      "locales": [
+        {
+          "country": "GB",
+          "language": "en"
+        }
+      ],
+      "alternateNames": [
+        {
+          "language": "en",
+          "values": [
+            "open house music",
+            "the house"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "openhouse.target.kitchen",
+      "names": [
+        {
+          "language": "en",
+          "value": "Kitchen"
+        }
+      ],
+      "popularity": {
+        "default": 50
+      },
+      "lastUpdatedTime": "2026-12-09T00:00:00.000Z",
+      "locales": [
+        {
+          "country": "GB",
+          "language": "en"
+        }
+      ],
+      "alternateNames": [
+        {
+          "language": "en",
+          "values": [
+            "kitchen playlist"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "openhouse.target.downstairs",
+      "names": [
+        {
+          "language": "en",
+          "value": "Downstairs"
+        }
+      ],
+      "popularity": {
+        "default": 50
+      },
+      "lastUpdatedTime": "2026-12-09T00:00:00.000Z",
+      "locales": [
+        {
+          "country": "GB",
+          "language": "en"
+        }
+      ],
+      "alternateNames": [
+        {
+          "language": "en",
+          "values": [
+            "downstairs playlist"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "openhouse.target.everywhere",
+      "names": [
+        {
+          "language": "en",
+          "value": "Everywhere"
+        }
+      ],
+      "popularity": {
+        "default": 50
+      },
+      "lastUpdatedTime": "2026-12-09T00:00:00.000Z",
+      "locales": [
+        {
+          "country": "GB",
+          "language": "en"
+        }
+      ],
+      "alternateNames": [
+        {
+          "language": "en",
+          "values": [
+            "everywhere playlist"
+          ]
+        }
+      ]
+    }
+  ]
+}

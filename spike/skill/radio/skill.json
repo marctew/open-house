@@ -1,0 +1,68 @@
+{
+  "manifest": {
+    "manifestVersion": "1.0",
+    "publishingInformation": {
+      "locales": {
+        "en-GB": {
+          "name": "Open House Radio",
+          "summary": "Open House spike: self-hosted live stream test.",
+          "description": "Throwaway test skill. Plays a self-hosted live audio stream."
+        }
+      },
+      "isAvailableWorldwide": false,
+      "distributionCountries": [
+        "GB"
+      ],
+      "distributionMode": "PUBLIC"
+    },
+    "apis": {
+      "music": {
+        "endpoint": {
+          "uri": "arn:aws:lambda:eu-west-1:<AWS_ACCOUNT_ID>:function:openhouse-spike-proxy"
+        },
+        "regions": {
+          "EU": {
+            "endpoint": {
+              "uri": "arn:aws:lambda:eu-west-1:<AWS_ACCOUNT_ID>:function:openhouse-spike-proxy"
+            }
+          }
+        },
+        "interfaces": [
+          {
+            "namespace": "Alexa.Media.Search",
+            "version": "1.0",
+            "requests": [
+              {
+                "name": "GetPlayableContent"
+              }
+            ]
+          },
+          {
+            "namespace": "Alexa.Media.Playback",
+            "version": "1.0",
+            "requests": [
+              {
+                "name": "Initiate"
+              }
+            ]
+          }
+        ],
+        "locales": {
+          "en-GB": {
+            "promptName": "Open House Radio",
+            "aliases": [
+              {
+                "name": "open house radio"
+              }
+            ]
+          }
+        },
+        "contentTypes": [
+          {
+            "name": "RADIO"
+          }
+        ]
+      }
+    }
+  }
+}
