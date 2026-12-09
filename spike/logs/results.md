@@ -47,3 +47,13 @@ Routing model for the build: start the skill on any member → the whole group p
 **Conclusion so far:** in-sync multi-room works only *within one ordinary Alexa speaker group*.
 Separate players (groups or single Echos) are not aligned with each other. Echos seem limited to one
 ordinary group each, so the groups are a fixed partition. Whole-house sync needs one group holding every Echo.
+
+### Multi-room music groups (WHA) and which group wins
+- Everywhere, TestGroup and Upstairs are all WHA groups in the API. An Echo can be in several (Bedroom is in all 3).
+- Gaming Room (in Everywhere + the new Upstairs) → played **alone**, own deviceId.
+- Bedroom (in Everywhere + TestGroup + Upstairs) → **TestGroup's** player (FVAO…), all 3 members synced.
+- Hypothesis: the skill goes to a group Alexa has already played on (sticky), not by membership alone.
+  Next: prime Upstairs with Amazon Music, then launch the skill on Gaming Room.
+- trigger.py never reused cookies: alexapy writes them to `<outputpath>/.storage/`, and the folder
+  didn't exist, so the save failed silently. Repeated full logins then got refused by Amazon.
+  Fixed by creating the folder.

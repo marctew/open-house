@@ -49,6 +49,7 @@ CONN_LOG = LOGS / "connections.jsonl"
 async def get_login() -> AlexaLogin:
     domain = os.environ.get("AMAZON_DOMAIN", "amazon.co.uk")
     email = os.environ["AMAZON_EMAIL"]
+    (LOGS / ".storage").mkdir(mode=0o700, parents=True, exist_ok=True)  # alexapy saves cookies here
     login = AlexaLogin(
         url=domain,
         email=email,
