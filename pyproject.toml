@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "openhouse"
-version = "0.1.0"
+version = "1.0.0"
 description = "Whole-house audio on Alexa Echos: self-hosted sources, server-side queue, zones in sync."
 requires-python = ">=3.12"
 dependencies = [

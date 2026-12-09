@@ -148,10 +148,36 @@ def create_app(settings=None, client=None, verifier=None, start_background: bool
         raise HTTPException(code, str(e))
 
     # ------------------------------------------------------------------ status
+    def _playing() -> list:
+        return [s for s in ctx.player.sessions.values() if s.state in ("launching", "playing")]
+
     @app.get("/healthz")
     async def healthz():
-        return {"ok": True, "alexa": ctx.bridge.status.connected,
-                "sessions": sum(1 for s in ctx.player.sessions.values() if s.state == "playing")}
+        """APP-STANDARD health: ok, busy (what a restart would cut short), error. No library contents."""
+        busy = []
+        if ctx.indexer.running:
+            busy.append("library scan")
+        if n := len(_playing()):
+            busy.append(f"playing in {n} zone{'s' if n > 1 else ''}")
+        out = {"ok": True, "busy": busy, "alexa": ctx.bridge.status.connected, "sessions": len(_playing())}
+        if settings.alexa_enabled and not ctx.bridge.status.connected:
+            out.update(ok=False, error="Not connected to Alexa (see Settings).")
+        return JSONResponse(out, status_code=200 if out["ok"] else 503)
+
+    @app.get("/api/v1/meta")
+    async def v1_meta():
+        from .. import __version__
+        return {"app": "openhouse", "version": __version__}
+
+    @app.get("/api/v1/status")
+    async def v1_status():
+        playing = _playing()
+        names = [s.zone["name"] for s in playing if s.zone]
+        st = ctx.bridge.status
+        state = "ok" if st.connected or not settings.alexa_enabled else "error"
+        headline = (f"Playing in {', '.join(names)}" if names else "Idle") if state == "ok" else "Alexa not connected"
+        return {"state": state, "headline": headline, "zones_playing": names,
+                "tracks": store.stats(ctx.db)["tracks"], "last_error": st.last_error}
 
     @app.get("/api/status")
     async def status():

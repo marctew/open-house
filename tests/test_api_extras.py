@@ -92,3 +92,15 @@ def test_receiver_argv(settings, tmp_path):
     assert "airplay 3" in conf and "Open House – Kitchen" in conf
     s = m._argv("spotify", {"id": 3, "name": "Kitchen"})
     assert "--backend" in s and s[s.index("--backend") + 1] == "pipe" and "Open House – Kitchen" in s
+
+
+def test_healthz_standard(settings, fake):
+    with client(settings, fake) as c:
+        h = c.get("/healthz").json()
+        assert h["ok"] is True and h["busy"] == []
+        assert c.get("/api/v1/meta").json()["version"]
+        assert c.get("/api/v1/status").json()["headline"] == "Idle"
+    settings.alexa_enabled = True          # enabled but never connected
+    with client(settings, fake) as c:
+        r = c.get("/healthz")
+        assert r.status_code == 503 and r.json()["ok"] is False and "Alexa" in r.json()["error"]
