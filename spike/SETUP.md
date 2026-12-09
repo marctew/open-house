@@ -182,3 +182,21 @@ Phrasing: there's no invocation name on music skills, only the alias "open house
 Amazon's own example is "play X **from** <alias>"; try "on" too and record which works.
 
 Results go in `logs/results.md`.
+
+---
+
+## As built (2026-12-09)
+
+- **Locale:** en-GB music skills are refused for this developer account
+  (`DENIED_FEATURE_ACCESS ... "Music" feature`). en-US is accepted. Test Echos must be
+  set to English (United States).
+- **Endpoint:** direct HTTPS (`https://openhouse.marctew.com/skill`), no AWS/Lambda.
+  SMAPI accepted it at create time.
+- **Music skill:** `amzn1.ask.skill.fcafdd4a-3a47-47ee-8cd3-832b26e2ea27` (en-US,
+  development, enabled). Manifest: `skill/music/skill.en-US.json`.
+- **Catalogue:** `amzn1.ask-catalog.cat.301ba23c-c8ac-49af-b250-e66bc6c6d24e`
+  (AMAZON.MusicPlaylist, `catalog.en-US.json`). It must be associated with the skill
+  *before* uploading.
+- **Steve:** an en-US locale was added to the Steve custom skill (an exact copy of
+  en-GB), so Steve still works on US-English Echos. Backup in
+  `/opt/openhouse/backups/steve-20261209-195107/` on the LXC.
