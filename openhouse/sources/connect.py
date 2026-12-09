@@ -142,7 +142,7 @@ def _hook_cmd(settings, kind: str, zone_id: int) -> str:
 def shairport_conf(name: str, port: int, udp_base: int, hook: str) -> str:
     q = lambda v: '"' + str(v).replace("\\", "\\\\").replace('"', '\\"') + '"'
     return (f"general = {{ name = {q(name)}; port = {port}; udp_port_base = {udp_base}; udp_port_range = 10; "
-            f"mdns_backend = \"avahi\"; }};\n"
+            f"mdns_backend = \"avahi\"; ignore_volume_control = \"yes\"; }};\n"
             f"sessioncontrol = {{ run_this_before_play_begins = {q(hook + ' start')}; "
             f"run_this_after_play_ends = {q(hook + ' stop')}; wait_for_completion = \"no\"; }};\n")
 
