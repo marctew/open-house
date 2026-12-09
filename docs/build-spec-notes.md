@@ -70,3 +70,5 @@ Things decided or learned during the spike that the build spec needs to pick up.
 - **Play sequence:** (1) stop the trigger Echo (and any zone that's playing); (2) write the room group's
   `defaults` → zone; (3) write `implicitTargetingByType.audio` = ON (step 2 resets it); (4) read back; (5)
   text command to the trigger Echo. The trigger Echo needn't be in the zone. Restore on stop.
+- **Track start:** the spike hub is a continuous loop, so listeners join mid-track. For on-demand music,
+  the build should start the source when a play is launched (per-zone session), and keep "radio" mode for live sources.

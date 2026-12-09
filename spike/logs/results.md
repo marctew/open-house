@@ -134,3 +134,11 @@ ordinary group each, so the groups are a fixed partition. Whole-house sync needs
   Upstairs → player DDWC… (**all 4 Upstairs Echos**, confirmed on a second run), back to OH Zone →
   **the same I7TT… player as before**. Each group keeps a stable player id.
 - Cleanup: Upstairs stopped, TestGroup restored (077369e5…, OFF), OH Zone deleted.
+
+### Real music (22:04)
+- Unraid share bind-mounted into LXC 447 at `/mnt/unraid` (claude-ops `pve_bind_mount`, mp0).
+- Source: Kingfishr, "Weight Of The Feather" (AAC 44.1 kHz stereo, 2:34), re-encoded to 320k MP3 by the hub.
+- New GR + Upper Hallway group, launch → group player, **both in sync, quality "spot on"** (Marc).
+- Joined partway through the track: the hub runs like a radio station (looping since the server started,
+  3 s prebuffer). Build: start the track (or playlist) when a play begins, rather than joining a running loop.
+- Note: quote paths with spaces or brackets in `.env` (bash `source` breaks on them).
