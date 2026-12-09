@@ -16,6 +16,7 @@ import shlex
 import shutil
 import sys
 
+from .airplay_meta import MetaParser, MetaPipe
 from .base import Source
 
 log = logging.getLogger("openhouse.sources.connect")
@@ -35,6 +36,8 @@ class Receiver:
         self.sink: asyncio.Queue | None = None    # set while a session is using this receiver
         self.meta: dict = {}
         self.on_activity = None       # callback(kind, zone_id, "start"|"stop"), set by the manager
+        self.on_meta = None           # callback(kind, zone_id) when now-playing info changes
+        self.meta_pipe: MetaPipe | None = None   # AirPlay only
         self.active = False           # PCM has been arriving recently
         self._last = 0.0
         self._watch: asyncio.Task | None = None
@@ -42,6 +45,12 @@ class Receiver:
     def start(self) -> None:
         self.task = asyncio.create_task(self._run(), name=f"{self.kind}-{self.zone['id']}")
         self._watch = asyncio.create_task(self._watchdog(), name=f"{self.kind}-{self.zone['id']}-watch")
+        if self.meta_pipe:
+            self.meta_pipe.open()
+
+    def meta_changed(self) -> None:
+        if self.on_meta:
+            self.on_meta(self.kind, int(self.zone["id"]))
 
     def _fire(self, event: str) -> None:
         log.info("%s for %s: audio %s", self.kind, self.zone["name"], "started" if event == "start" else "stopped")
@@ -91,6 +100,8 @@ class Receiver:
             await asyncio.sleep(5)
 
     async def close(self) -> None:
+        if self.meta_pipe:
+            self.meta_pipe.close()
         for t in (self.task, self._watch):
             if t:
                 t.cancel()
@@ -139,12 +150,14 @@ def _hook_cmd(settings, kind: str, zone_id: int) -> str:
     return f"{py} -m openhouse.hook {kind} {zone_id} --port {settings.port}"
 
 
-def shairport_conf(name: str, port: int, udp_base: int, hook: str) -> str:
+def shairport_conf(name: str, port: int, udp_base: int, hook: str, meta_pipe=None) -> str:
     q = lambda v: '"' + str(v).replace("\\", "\\\\").replace('"', '\\"') + '"'
     return (f"general = {{ name = {q(name)}; port = {port}; udp_port_base = {udp_base}; udp_port_range = 10; "
             f"mdns_backend = \"avahi\"; ignore_volume_control = \"yes\"; }};\n"
             f"sessioncontrol = {{ run_this_before_play_begins = {q(hook + ' start')}; "
-            f"run_this_after_play_ends = {q(hook + ' stop')}; wait_for_completion = \"no\"; }};\n")
+            f"run_this_after_play_ends = {q(hook + ' stop')}; wait_for_completion = \"no\"; }};\n"
+            + (f"metadata = {{ enabled = \"yes\"; include_cover_art = \"yes\"; "
+               f"pipe_name = {q(meta_pipe)}; pipe_timeout = 5000; }};\n" if meta_pipe else ""))
 
 
 class ReceiverManager:
@@ -154,6 +167,7 @@ class ReceiverManager:
         self.s = settings
         self.receivers: dict[tuple[str, int], Receiver] = {}
         self.on_activity = None       # set by the Player
+        self.on_meta = None           # set by the Player
 
     def available(self) -> dict:
         return {"spotify": bool(self.s.spotify_enabled and shutil.which(self.s.librespot_bin)),
@@ -174,8 +188,11 @@ class ReceiverManager:
         hook = _hook_cmd(self.s, "airplay", zid)
         conf = self.s.data_dir / "shairport" / f"{zid}.conf"
         conf.parent.mkdir(parents=True, exist_ok=True)
-        conf.write_text(shairport_conf(name, 7000 + 2 * zid, 6100 + 10 * zid, hook))
+        conf.write_text(shairport_conf(name, 7000 + 2 * zid, 6100 + 10 * zid, hook, self._meta_path(zid)))
         return [self.s.shairport_bin, "-c", str(conf), "-o", "stdout"]
+
+    def _meta_path(self, zid: int):
+        return self.s.data_dir / "shairport" / f"{zid}.meta"
 
     async def sync(self, zones: list[dict]) -> None:
         avail = self.available()
@@ -187,6 +204,12 @@ class ReceiverManager:
             if key not in self.receivers:
                 r = Receiver(key[0], z, self._argv(key[0], z))
                 r.on_activity = lambda *a: self.on_activity and self.on_activity(*a)
+                r.on_meta = lambda *a: self.on_meta and self.on_meta(*a)
+                if key[0] == "airplay":
+                    zid = int(z["id"])
+                    parser = MetaParser(r.meta, self.s.art_cache / f"airplay-{zid}.img",
+                                        f"/art/receiver/airplay/{zid}")
+                    r.meta_pipe = MetaPipe(self._meta_path(zid), parser, r.meta_changed)
                 self.receivers[key] = r
                 r.start()
 

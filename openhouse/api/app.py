@@ -606,6 +606,15 @@ def create_app(settings=None, client=None, verifier=None, start_background: bool
         return {"lines": lines}
 
     # ------------------------------------------------------------------ art
+    @app.get("/art/receiver/{kind}/{zone_id}")
+    async def receiver_art(kind: str, zone_id: int):
+        f = settings.art_cache / f"{kind}-{zone_id}.img"
+        if kind != "airplay" or not f.is_file():
+            return FileResponse(WEB / "art.png", media_type="image/png")
+        head = f.read_bytes()[:8]
+        mime = "image/png" if head.startswith(b"\x89PNG") else "image/jpeg"
+        return FileResponse(f, media_type=mime, headers={"Cache-Control": "max-age=3600"})
+
     @app.get("/art/album/{album_id}")
     async def album_art(album_id: int):
         a = ctx.db.one("SELECT art_path FROM albums WHERE id=?", (album_id,))

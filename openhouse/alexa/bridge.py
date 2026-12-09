@@ -431,6 +431,13 @@ class AlexaBridge:
             self.status.pointed_at = _audio_default(orig) if mode == "ON" else None
         log.info("room group '%s' restored", doc.get("name"))
 
+    async def _quiet_stop(self, device: dict) -> None:
+        """Pre-launch stop: best effort. A slow or failed stop mustn't block the launch."""
+        try:
+            await self.client.stop(device)
+        except AlexaError as e:
+            log.warning("stop %s before launch failed: %s", device.get("name"), e)
+
     async def launch(self, zone: dict, session_id: str) -> str:
         """Start the zone's player on our stream. Returns the player's skill deviceId."""
         async with self.launch_lock:
@@ -445,8 +452,8 @@ class AlexaBridge:
 
             if multi:
                 # 1. stop the launcher (F9) and whatever the target is playing
-                await self.client.stop(launch_on)
-                await self.client.stop(self.group_device(target_serial, zone["members"]))
+                await self._quiet_stop(launch_on)
+                await self._quiet_stop(self.group_device(target_serial, zone["members"]))
                 # 2-5. point the launcher's room group at the zone
                 await self._point_room_group(launch_rg, target_serial)
             else:
@@ -454,7 +461,7 @@ class AlexaBridge:
                 if not echo:
                     raise AlexaError(f"unknown Echo {zone['members'][0]}")
                 launch_on = echo
-                await self.client.stop(echo)
+                await self._quiet_stop(echo)
                 rg = self.room_group_of(echo["serial"])
                 if rg and rg.get("groupId") in self.pointed:
                     await self._set_room_group_mode(rg, "OFF")   # so this Echo plays on its own

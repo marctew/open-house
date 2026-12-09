@@ -55,6 +55,9 @@ def slim_device(d: dict) -> dict:
     }
 
 
+CALL_TIMEOUT = 15.0     # seconds for any one Amazon call
+
+
 class AlexaClient:
     """Real client. One long-lived AlexaLogin; cookies persist in <alexa_dir>/.storage (F14)."""
 
@@ -124,8 +127,12 @@ class AlexaClient:
 
         if not self.connected:
             await self.connect()
+        t0 = time.monotonic()
         try:
-            return await coro_fn(*args, **kw)
+            # alexapy backs off and retries on Amazon throttling, which can hang a call for minutes
+            return await asyncio.wait_for(coro_fn(*args, **kw), CALL_TIMEOUT)
+        except asyncio.TimeoutError:
+            raise AlexaError(f"{what}: no answer from Amazon in {CALL_TIMEOUT:.0f}s") from None
         except AlexapyLoginError as e:
             self.connected = False
             self.last_error = f"{what}: login expired"
@@ -136,6 +143,10 @@ class AlexaClient:
             raise
         except Exception as e:
             raise AlexaError(f"{what}: {e!r}") from e
+        finally:
+            took = time.monotonic() - t0
+            if took > 3:
+                log.warning("alexa %s took %.1fs", what, took)
 
     async def _ready(self) -> None:
         """Connect before arguments that capture self.login are built (it is None until then)."""

@@ -101,6 +101,7 @@ class Player:
         self.bridge = bridge
         self.receivers = receivers or ReceiverManager(settings)
         self.receivers.on_activity = self._receiver_activity
+        self.receivers.on_meta = self._receiver_meta
         self.sessions: dict[str, Session] = {}
         self.by_zone: dict[int, Session] = {}
         self.volumes: dict[int, int] = {}
@@ -528,6 +529,11 @@ class Player:
         return next((s for s in self.sessions.values() if s.player_device_id == device_id), None)
 
     # ================================================================= receivers (Spotify/AirPlay)
+    def _receiver_meta(self, kind: str, zone_id: int) -> None:
+        sess = self.by_zone.get(zone_id)
+        if sess and sess.source and getattr(sess.source, "kind", None) == kind:
+            self._emit(sess)
+
     def _receiver_activity(self, kind: str, zone_id: int, event: str) -> None:
         sess = self.by_zone.get(zone_id)
         playing_this = bool(sess and sess.source and sess.source.kind == kind
