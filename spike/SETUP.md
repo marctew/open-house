@@ -204,3 +204,15 @@ Results go in `logs/results.md`.
 - **Steve:** an en-US locale was added to the Steve custom skill (an exact copy of
   en-GB), so Steve still works on US-English Echos. Backup in
   `/opt/openhouse/backups/steve-20261209-195107/` on the LXC.
+
+### Custom-skill fallback ("Steve approach")
+
+- **Skill:** `amzn1.ask.skill.ec223c3f-e19a-43b4-a824-e1c9180da271`, "Open House", en-GB + en-US,
+  development, enabled. Files are in `skill/custom/`. AUDIO_PLAYER interface, direct HTTPS endpoint
+  (custom skills accept one; no Lambda).
+- **Invocation:** "house stream". "open" is a launch word, so "open house" was refused. Say
+  "Alexa, open house stream", or from code: `trigger.py say --device X "open house stream"`.
+- **Handling:** `custom_logic.py`. Launch/PlayIntent/Resume start AudioPlayer.Play on
+  STATE["initiate_path"]. Pause/Stop/Cancel stop it. PlaybackFailed re-plays and
+  PlaybackNearlyFinished re-enqueues, so it self-heals.
+- **Verified:** a SMAPI simulation reached the server as `alexa-signed` LaunchRequest and got a Play directive.

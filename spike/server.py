@@ -3,7 +3,7 @@
   GET  /stream/test.aac | test.mp3 | test.m4a   live music (shared source, per-client encoder)
   GET  /stream/silence.aac | silence.mp3         pure digital silence
   GET  /stream/live.m3u8 (+ segments)            live HLS of the music source
-  POST /skill                                    Alexa skill requests via the Lambda proxy
+  POST /skill                                    Alexa skill requests (music via Lambda, custom direct)
   GET  /control/status                           listeners, settings (LAN / secret only)
   POST /control/source   {"mode": "audio"|"silence"}          flip the music source (test D)
   POST /control/initiate {"path": "...", "duration": "none"|"long"}  what Initiate hands out
@@ -30,6 +30,7 @@ load_dotenv(HERE / ".env")
 
 import audio  # noqa: E402
 import skill_logic  # noqa: E402
+import custom_logic  # noqa: E402
 
 LOGS = HERE / "logs"
 LOGS.mkdir(exist_ok=True)
@@ -217,21 +218,28 @@ async def skill(request: Request):
     except Exception:
         jsonl("skill_requests.jsonl", {"event": "bad_json", "body": raw.decode(errors="replace")})
         raise HTTPException(400)
+    custom = custom_logic.is_custom(req)
     try:
-        resp = skill_logic.handle(req, STATE)
+        resp = (custom_logic.handle if custom else skill_logic.handle)(req, STATE)
         err = None
     except Exception as e:  # never 500 at Alexa without logging what we got
         log.exception("skill handler failed")
-        resp, err = skill_logic.error_response(req, "INTERNAL_ERROR", str(e)), repr(e)
+        resp = (custom_logic._resp(speech="Open House hit an error.") if custom
+                else skill_logic.error_response(req, "INTERNAL_ERROR", str(e)))
+        err = repr(e)
     ms = round((time.perf_counter() - t0) * 1000, 1)
-    hdr = skill_logic.header_of(req)
+    if custom:
+        ns, nm = custom_logic.label(req)
+        out = ",".join(d.get("type", "?") for d in resp.get("response", {}).get("directives", [])) or "-"
+    else:
+        hdr = skill_logic.header_of(req)
+        ns, nm, out = hdr.get("namespace"), hdr.get("name"), skill_logic.header_of(resp).get("name")
     jsonl("skill_requests.jsonl", {
-        "event": "skill", "namespace": hdr.get("namespace"), "name": hdr.get("name"),
+        "event": "skill", "namespace": ns, "name": nm,
         "latency_ms": ms, "error": err, "auth": auth, "request": req, "response": resp,
         "http_headers": client_info(request)["headers"],
     })
-    log.info("skill %s.%s -> %s (%.1f ms)", hdr.get("namespace"), hdr.get("name"),
-             skill_logic.header_of(resp).get("name"), ms)
+    log.info("skill %s.%s -> %s (%.1f ms)", ns, nm, out, ms)
     return JSONResponse(resp)
 
 

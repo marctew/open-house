@@ -1,0 +1,36 @@
+{
+  "manifest": {
+    "manifestVersion": "1.0",
+    "publishingInformation": {
+      "locales": {
+        "en-GB": {
+          "name": "Open House",
+          "summary": "Self-hosted live stream for the whole house.",
+          "description": "Plays the Open House live stream from the home server. Spike test skill.",
+          "examplePhrases": ["Alexa, open house stream", "Alexa, ask house stream to play", "Alexa, stop"],
+          "keywords": ["stream", "radio"]
+        },
+        "en-US": {
+          "name": "Open House",
+          "summary": "Self-hosted live stream for the whole house.",
+          "description": "Plays the Open House live stream from the home server. Spike test skill.",
+          "examplePhrases": ["Alexa, open house stream", "Alexa, ask house stream to play", "Alexa, stop"],
+          "keywords": ["stream", "radio"]
+        }
+      },
+      "isAvailableWorldwide": true,
+      "testingInstructions": "Personal spike, not for certification."
+    },
+    "privacyAndCompliance": {
+      "allowsPurchases": false, "usesPersonalInfo": false, "isChildDirected": false,
+      "isExportCompliant": true, "containsAds": false,
+      "locales": {"en-GB": {}, "en-US": {}}
+    },
+    "apis": {
+      "custom": {
+        "endpoint": {"uri": "https://openhouse.marctew.com/skill", "sslCertificateType": "Wildcard"},
+        "interfaces": [{"type": "AUDIO_PLAYER"}]
+      }
+    }
+  }
+}
