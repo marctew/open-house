@@ -13,6 +13,7 @@ Environment=DATA_DIR=/opt/openhouse/data
 ExecStart=/opt/openhouse/.venv/bin/python -m openhouse
 Restart=on-failure
 RestartSec=3
+TimeoutStopSec=15
 
 [Install]
 WantedBy=multi-user.target
