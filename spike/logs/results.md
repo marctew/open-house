@@ -78,3 +78,20 @@ ordinary group each, so the groups are a fixed partition. Whole-house sync needs
   - "play house stream on Upstairs" / "in TestGroup": error beep
 - **So:** a custom skill reaches a group only through Choose speakers = Always. Per-command zone choice
   needs (a) the music skill route, or (b) rewriting Choose speakers from code before each play.
+
+
+### ✅ Per-play zone choice from code (21:46)
+- Room groups are `/api/phoenix/group` documents (alexapy `get_appliance_groups` /
+  `_update_appliance_group`). Choose speakers =
+  `defaults: [{defaultType: AUDIO, endpointType: MRMG, defaultId: {deviceType: A3C9PE6TNYLTCH, deviceSerialNumber: <music group serial>}}]`.
+  The "Always" / "Only when you say the group name" option = `implicitTargetingByType.audio` `ON` / `OFF`.
+- Choosing speakers in the app creates a hidden music group named after the room group (here
+  077369e5…, holding the 4 Upstairs Echos).
+- Test: wrote TestGroup's default to **Everywhere** + `ON`, then a text command "open house stream" to
+  Gaming Room → **all 6 Echos in sync** (Marc). New group player deviceId 5USU…, one stream
+  connection, about 3.3 s from command to PlaybackStarted.
+- `stop` sent to the Everywhere device → PlaybackStopped. Restored the document afterwards (the mode
+  needed a second write; always read back after writing).
+- So: **choosing the zone per play works**: set the trigger Echo's room-group default to the target
+  music group (ON), launch, and restore it when stopped. alexapy can also create and delete music groups
+  (`create_multiroom_music_group`, `/api/wholeHomeAudio/v2/groups`), so ad-hoc zones are possible too.

@@ -52,3 +52,14 @@ Things decided or learned during the spike that the build spec needs to pick up.
   reconnect. Watch for the disconnect on the server and restart from code. PlaybackNearlyFinished
   fires about 1 s into a live stream; enqueueing on it causes a wasted prefetch connection.
 - **Control:** alexapy `stop` aimed at the group device works (about 0.7 s).
+
+- **Per-play zones (proven):** each Echo that can trigger playback sits in a room group. Before launching,
+  write that room group's `defaults` (AUDIO → MRMG serial of the target speaker group) and set
+  `implicitTargetingByType.audio` = `ON` through `/api/phoenix/group` (alexapy
+  `_update_appliance_group`). Then send the text command to that Echo, and the whole target group plays in
+  sync. On stop, restore the previous document so everyday "Alexa, play music" behaves normally. Ad-hoc
+  zones: create a music group from code (`create_multiroom_music_group`), point at it, delete it
+  afterwards. Everything here is unofficial Alexa app API: wrap it, verify each write by reading it back,
+  and expect breakage.
+- **alexapy session:** cookies must persist (`<outputpath>/.storage/`). Repeated full logins get refused by
+  Amazon within minutes. The build should keep one long-lived logged-in session.
