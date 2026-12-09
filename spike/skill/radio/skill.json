@@ -18,12 +18,14 @@
     "apis": {
       "music": {
         "endpoint": {
-          "uri": "arn:aws:lambda:eu-west-1:<AWS_ACCOUNT_ID>:function:openhouse-spike-proxy"
+          "uri": "https://openhouse.marctew.com/skill",
+          "sslCertificateType": "Trusted"
         },
         "regions": {
           "EU": {
             "endpoint": {
-              "uri": "arn:aws:lambda:eu-west-1:<AWS_ACCOUNT_ID>:function:openhouse-spike-proxy"
+              "uri": "https://openhouse.marctew.com/skill",
+              "sslCertificateType": "Trusted"
             }
           }
         },

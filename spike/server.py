@@ -185,13 +185,33 @@ async def hls_file(name: str, request: Request):
 
 
 # -------------------------------------------------------------------- skill
+def _alexa_signed(request: Request) -> bool:
+    """Alexa signs direct HTTPS skill calls. Spike only: check the headers look right
+    (cert chain on Amazon's echo.api S3 path); full signature verification is a
+    build-time job. Worst case someone gets a stream URL, which is public anyway."""
+    from urllib.parse import urlparse
+    h = request.headers
+    url = h.get("signaturecertchainurl", "")
+    if not url or not (h.get("signature-256") or h.get("signature")):
+        return False
+    u = urlparse(url)
+    import posixpath
+    return (u.scheme.lower() == "https" and (u.hostname or "").lower() == "s3.amazonaws.com"
+            and posixpath.normpath(u.path).startswith("/echo.api/") and u.port in (None, 443))
+
+
 @app.post("/skill")
 async def skill(request: Request):
-    if not SECRET or request.headers.get("x-openhouse-secret") != SECRET:
-        jsonl("skill_requests.jsonl", {"event": "rejected", **client_info(request)})
-        raise HTTPException(403)
     t0 = time.perf_counter()
     raw = await request.body()
+    if SECRET and request.headers.get("x-openhouse-secret") == SECRET:
+        auth = "secret"          # via the Lambda proxy
+    elif _alexa_signed(request):
+        auth = "alexa-signed"    # Alexa calling the HTTPS endpoint directly
+    else:
+        jsonl("skill_requests.jsonl", {"event": "rejected", **client_info(request),
+                                        "body": raw[:4000].decode(errors="replace")})
+        raise HTTPException(403)
     try:
         req = json.loads(raw)
     except Exception:
@@ -207,7 +227,8 @@ async def skill(request: Request):
     hdr = skill_logic.header_of(req)
     jsonl("skill_requests.jsonl", {
         "event": "skill", "namespace": hdr.get("namespace"), "name": hdr.get("name"),
-        "latency_ms": ms, "error": err, "request": req, "response": resp,
+        "latency_ms": ms, "error": err, "auth": auth, "request": req, "response": resp,
+        "http_headers": client_info(request)["headers"],
     })
     log.info("skill %s.%s -> %s (%.1f ms)", hdr.get("namespace"), hdr.get("name"),
              skill_logic.header_of(resp).get("name"), ms)
