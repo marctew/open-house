@@ -40,3 +40,10 @@ speaker setting?); behaviour when an Echo is in several groups (Everywhere); sta
 
 Notes: Echos now seem limited to one ordinary group each; "Everywhere" still overlaps them.
 Routing model for the build: start the skill on any member → the whole group plays.
+| Launch on Kitchen (only in "Everywhere", no ordinary group) | plays on **Kitchen alone**, with its own deviceId. "Everywhere" does not capture skill playback |
+| Kitchen + TestGroup launched together (2 players) | both play, PlaybackStarted 1.2 s apart; **clearly out of sync** (by ear) |
+| `multistop Kitchen,TestGroup` | ✅ both stopped |
+
+**Conclusion so far:** in-sync multi-room works only *within one ordinary Alexa speaker group*.
+Separate players (groups or single Echos) are not aligned with each other. Echos seem limited to one
+ordinary group each, so the groups are a fixed partition. Whole-house sync needs one group holding every Echo.
