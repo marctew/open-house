@@ -330,3 +330,40 @@ input[type=range]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 4px va
 }
 .sheet .check { background: var(--surface-2); }
 .sheet .zone-pick .star .ic { color: var(--accent); }
+
+/* ---------- settings form ---------- */
+select {
+  width: 100%; height: 44px; padding: 0 38px 0 14px; border-radius: 12px; background-color: var(--surface-2); border: 1px solid var(--line);
+  color: var(--text); outline: none; -webkit-appearance: none; appearance: none; text-overflow: ellipsis;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%239aa0a8' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 12px center; background-size: 18px;
+}
+select:focus { border-color: var(--accent); }
+select:disabled, input:disabled { opacity: .55; }
+.card input[type=text] { background: var(--surface-2); }
+.form-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin-top: 12px; }
+.form-grid > label { font-size: 14px; font-weight: 550; margin-top: 8px; }
+.form-grid > label small { display: block; font-weight: 400; font-size: 12.5px; color: var(--muted); margin-top: 1px; }
+@media (min-width: 560px) {
+  .form-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 14px 16px; align-items: center; }
+  .form-grid > label { margin-top: 0; }
+}
+
+/* ---------- menus / playlists ---------- */
+.menu-item.danger { color: #ffb4ae; }
+.inline-new { display: flex; gap: 8px; }
+.inline-new input { flex: 1; min-width: 0; background: var(--surface-2); }
+.inline-new .btn { height: 44px; flex: none; }
+.row .avatar.pl { border-radius: 10px; color: var(--accent); background: var(--accent-soft); }
+.pl-cover { width: min(70vw, 300px); aspect-ratio: 1; border-radius: 16px; overflow: hidden; box-shadow: 0 16px 50px rgba(0,0,0,.55); background: var(--surface-2); flex: none; }
+.album-hero .pl-cover img { width: 100%; height: 100%; border-radius: 0; box-shadow: none; object-fit: cover; }
+.pl-cover .mosaic { display: grid; grid-template-columns: 1fr 1fr; width: 100%; height: 100%; }
+.pl-cover .pl-blank { width: 100%; height: 100%; display: grid; place-items: center; color: var(--accent);
+  background: linear-gradient(140deg, rgba(232,120,52,.35), rgba(232,120,52,.06)); }
+.pl-cover .pl-blank .ic { width: 64px; height: 64px; }
+.hero-actions .icon-btn { color: var(--muted); }
+@media (min-width: 900px) { .pl-cover { width: 240px; } }
+
+/* ---------- radio edit ---------- */
+.station .edit-badge { position: absolute; left: 6px; top: 6px; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center;
+  background: rgba(0,0,0,.6); color: #fff; pointer-events: none; }

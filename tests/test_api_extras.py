@@ -67,3 +67,16 @@ async def test_member_volumes(settings, fake):
         st = await ctx.player.set_volume(z["id"], 25, member=members[0])
         assert st["volume"] == 40
         assert st["member_volumes"] == {members[0]: 25, members[1]: 40}
+
+
+def test_clashes_and_alexa_off(settings, fake):
+    with client(settings, fake) as c:
+        assert c.post("/api/alexa/relogin").status_code == 409      # ALEXA_ENABLED=false in tests
+        assert c.post("/api/alexa/refresh").status_code == 409
+        name = c.get("/api/radio").json()[0]["name"]
+        assert c.post("/api/radio", json={"name": name, "url": "http://x"}).status_code == 409
+        a = c.post("/api/playlists", json={"name": "A"}).json()["id"]
+        c.post("/api/playlists", json={"name": "B"})
+        assert c.patch(f"/api/playlists/{a}", json={"name": "B"}).status_code == 409
+        z = c.post("/api/zones", json={"name": "Z", "members": ["S1"]}).json()
+        assert z["member_volumes"] == {"S1": None}

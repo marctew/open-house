@@ -32,6 +32,9 @@ const ICONS = {
   list: '<path d="M8 6h13M8 12h13M8 18h13"/><circle class="f" cx="3.5" cy="6" r="1.2"/><circle class="f" cx="3.5" cy="12" r="1.2"/><circle class="f" cx="3.5" cy="18" r="1.2"/>',
   refresh: '<path d="M21 12a9 9 0 1 1-2.6-6.4L21 8"/><path d="M21 3v5h-5"/>',
   queueNext: '<path d="M3 6h12M3 12h12M3 18h8M18 15v6M15 18h6"/>',
+  playlist: '<path d="M3 6h13M3 12h13M3 18h8"/><circle cx="17" cy="18" r="3"/><path d="M20 18V8l2-1"/>',
+  playlistAdd: '<path d="M3 6h13M3 12h9M3 18h7M17 13v8M13 17h8"/>',
+  login: '<path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3"/>',
 };
 const ic = (name, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ''}</svg>`;
 
@@ -67,6 +70,10 @@ const S = {
   dismissedError: localStorage.getItem('oh.dismissedError') || '',
   lib: { mode: 'albums', letter: '', albums: [], offset: 0, done: false, loading: false, q: '' },
   radioEdit: false,
+  settings: null,        // /api/settings
+  memberVols: {},        // zone id -> {serial: level|null} (from zone_state events / zone state)
+  queueOpen: null,       // {zoneId, version, draw} while the queue sheet is open
+  playlists: null,       // /api/playlists (list cache)
 };
 
 const currentZone = {
@@ -149,6 +156,11 @@ async function refreshZones() {
   if (p === 'home') { if (!same || !$('.zone, .empty')) renderHomeSoon(); }
   else if (p === 'zones') renderZones();
   else if (p === 'radio') markPlayingStation();
+  else if (p === 'settings') renderPrefs();
+  for (const z of S.zones) {
+    if (z.member_volumes) S.memberVols[z.id] = { ...(S.memberVols[z.id] || {}), ...z.member_volumes };
+    noteQueueVersion(z.id, z.session);
+  }
 }
 const refreshZonesSoon = debounce(refreshZones, 300);
 
@@ -262,14 +274,18 @@ async function openPlayTo(source = null) {
 async function openQueue(zoneId) {
   const z = S.zones.find((x) => x.id === zoneId);
   if (!z) return;
-  const sheet = openSheet({ title: `Queue · ${z.name}`, label: `Queue for ${z.name}`, body: '<div class="spinner"></div>' });
+  const sheet = openSheet({ title: `Queue · ${z.name}`, label: `Queue for ${z.name}`, body: '<div class="spinner"></div>',
+    onClose: () => { S.queueOpen = null; } });
   const draw = async () => {
+    const zz0 = S.zones.find((x) => x.id === zoneId) || z;
+    if (S.queueOpen && S.queueOpen.sheet === sheet) S.queueOpen.version = queueVersion(zz0.session);
     let items = [];
-    try { items = await api(`/api/zones/${zoneId}/queue`); } catch { return; }
+    try { items = await api(`/api/zones/${zoneId}/queue`, { quiet: true }); } catch { return; }
     const zz = S.zones.find((x) => x.id === zoneId) || z;
     const q = zz.session && zz.session.source && zz.session.source.queue;
     const body = $('.sheet-body', sheet);
-    if (!body) return;
+    if (!body || !document.body.contains(sheet)) return;
+    const keep = body.scrollTop;
     const rep = (q && q.repeat) || 'off';
     body.innerHTML = (q ? `<div class="lib-row" style="margin-bottom:8px">
         <span class="sub">${plural(items.length, 'track')}</span>
@@ -284,7 +300,7 @@ async function openQueue(zoneId) {
         </div>`).join('')}</div>`
         : `<div class="empty">${ic('list')}<h2>No queue</h2><p>${zz.state === 'stopped' ? 'Nothing is playing here.' : 'This source has no track queue.'}</p></div>`);
     const cur = $('.row.current', body);
-    cur && cur.scrollIntoView({ block: 'center' });
+    if (first) { first = false; cur && cur.scrollIntoView({ block: 'center' }); } else body.scrollTop = keep;
     $$('[data-jump]', body).forEach((b) => { b.onclick = async () => { await post(`/api/zones/${zoneId}/queue/jump`, { index: +b.dataset.jump }).catch(() => {}); await refreshZones(); draw(); }; });
     $$('[data-remove]', body).forEach((b) => { b.onclick = async () => { await api(`/api/zones/${zoneId}/queue/${b.dataset.remove}`, { method: 'DELETE' }).catch(() => {}); draw(); }; });
     const sh = $('[data-shuffle]', body), rp = $('[data-repeat]', body);
@@ -294,19 +310,38 @@ async function openQueue(zoneId) {
       await post(`/api/zones/${zoneId}/queue/mode`, { repeat: nxt }).catch(() => {}); await refreshZones(); draw();
     };
   };
+  let first = true;
+  S.queueOpen = { zoneId, sheet, version: queueVersion(z.session), draw };
   draw();
 }
 
+const queueVersion = (sess) => (sess && sess.source && sess.source.queue && sess.source.queue.version) ?? null;
+
+// A zone's session changed: if its queue sheet is open and the queue version moved on, redraw it.
+const redrawQueueSoon = debounce(() => { const o = S.queueOpen; if (o && document.body.contains(o.sheet)) o.draw(); }, 250);
+function noteQueueVersion(zoneId, sess) {
+  const o = S.queueOpen;
+  if (!o || o.zoneId !== zoneId) return;
+  if (!document.body.contains(o.sheet)) { S.queueOpen = null; return; }
+  const v = queueVersion(sess);
+  if (v !== o.version) { o.version = v; redrawQueueSoon(); }
+}
+
 // ---- track menu
-function openTrackMenu(track) {
+// extra: optional [{icon, label, danger?, fn}] appended to the menu (e.g. "Remove from playlist").
+function openTrackMenu(track, extra = []) {
   const sheet = openSheet({
     title: track.title || 'Track', label: 'Track options',
     body: `<p class="sub" style="margin:0 8px 8px">${esc(track.artist || '')}${track.album ? ` · ${esc(track.album)}` : ''}</p>
       <button class="menu-item" data-m="replace">${ic('play')}Play now</button>
       <button class="menu-item" data-m="next">${ic('queueNext')}Play next</button>
       <button class="menu-item" data-m="add">${ic('list')}Add to queue</button>
-      ${track.album_id ? `<a class="menu-item" href="#/library/album/${track.album_id}">${ic('library')}Go to album</a>` : ''}`,
+      <button class="menu-item" data-addpl>${ic('playlistAdd')}Add to playlist…</button>
+      ${track.album_id ? `<a class="menu-item" href="#/library/album/${track.album_id}">${ic('library')}Go to album</a>` : ''}
+      ${extra.map((x, i) => `<button class="menu-item ${x.danger ? 'danger' : ''}" data-x="${i}">${ic(x.icon)}${esc(x.label)}</button>`).join('')}`,
   });
+  $('[data-addpl]', sheet).onclick = () => openAddToPlaylist([track.id], track.title);
+  $$('[data-x]', sheet).forEach((b) => { b.onclick = () => { closeSheet(); extra[+b.dataset.x].fn(); }; });
   $$('[data-m]', sheet).forEach((b) => {
     b.onclick = () => {
       closeSheet();
@@ -316,6 +351,75 @@ function openTrackMenu(track) {
     };
   });
   $$('a.menu-item', sheet).forEach((a) => { a.onclick = closeSheet; });
+}
+
+// Generic action menu sheet: items = [{icon, label, danger?, fn}]
+function openMenu(title, items, sub = '') {
+  const sheet = openSheet({
+    title, label: `${title} options`,
+    body: `${sub ? `<p class="sub" style="margin:0 8px 8px">${esc(sub)}</p>` : ''}${items.map((x, i) =>
+      `<button class="menu-item ${x.danger ? 'danger' : ''}" data-x="${i}">${ic(x.icon)}${esc(x.label)}</button>`).join('')}`,
+  });
+  $$('[data-x]', sheet).forEach((b) => { b.onclick = () => { closeSheet(); items[+b.dataset.x].fn(); }; });
+}
+
+// ---- playlists
+async function loadPlaylists() {
+  try { S.playlists = await api('/api/playlists', { quiet: true }); } catch { S.playlists = S.playlists || []; }
+  return S.playlists;
+}
+
+// "Add to playlist…": pick an existing playlist or make a new one.
+async function openAddToPlaylist(trackIds, what = '') {
+  const n = trackIds.length;
+  const sheet = openSheet({
+    title: 'Add to playlist', label: 'Add to playlist',
+    body: `${what ? `<p class="sub" style="margin:0 4px 12px">${esc(what)}${n > 1 ? ` · ${plural(n, 'track')}` : ''}</p>` : ''}
+      <form class="inline-new" data-newform>
+        <input type="text" name="name" placeholder="New playlist name" aria-label="New playlist name" autocomplete="off" maxlength="120">
+        <button class="btn primary" type="submit">${ic('plus', 'sm')}Create</button></form>
+      <div data-pls><div class="spinner"></div></div>`,
+  });
+  const done = (name) => { closeSheet(); toast(n > 1 ? `Added ${plural(n, 'track')} to ${name}` : `Added to ${name}`, 'ok', 2200); S.playlists = null; };
+  const form = $('[data-newform]', sheet);
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const name = form.name.value.trim();
+    if (!name) { form.name.focus(); return; }
+    try { const r = await post('/api/playlists', { name, track_ids: trackIds }); done(r.name); } catch { /* toast */ }
+  };
+  const list = await loadPlaylists();
+  const box = $('[data-pls]', sheet);
+  if (!box) return;
+  box.innerHTML = list.length ? `<div class="section-title" style="margin-top:18px">Your playlists</div>${list.map((p) =>
+    `<button class="zone-pick" data-pl="${p.id}">${ic('playlist')}<span class="grow"><b>${esc(p.name)}</b><div class="sub">${plural(p.tracks || 0, 'track')}</div></span>${ic('plus', 'sm')}</button>`).join('')}`
+    : '<p class="sub" style="margin:16px 4px 0">No playlists yet — name one above.</p>';
+  $$('[data-pl]', box).forEach((b) => {
+    b.onclick = async () => {
+      const p = list.find((x) => x.id === +b.dataset.pl);
+      b.disabled = true;
+      try { await api(`/api/playlists/${p.id}`, { method: 'PATCH', body: { track_ids: trackIds } }); done(p.name); } catch { b.disabled = false; }
+    };
+  });
+}
+
+// Name prompt sheet (new playlist / rename). Resolves via onSave(name); keeps the sheet open on error.
+function openNameSheet({ title, value = '', action, onSave }) {
+  const sheet = openSheet({
+    title,
+    body: `<form data-form><label class="field"><span>Name</span><input type="text" name="name" required value="${esc(value)}" autocomplete="off" maxlength="120"></label></form>`,
+    foot: `<button class="btn" data-cancel>Cancel</button><button class="btn primary" data-save>${esc(action)}</button>`,
+  });
+  const form = $('[data-form]', sheet);
+  $('[data-cancel]', sheet).onclick = closeSheet;
+  const save = async () => {
+    const name = form.name.value.trim();
+    if (!name) { form.name.focus(); return; }
+    try { await onSave(name); } catch { /* toast shown */ }
+  };
+  $('[data-save]', sheet).onclick = save;
+  form.onsubmit = (e) => { e.preventDefault(); save(); };
+  setTimeout(() => form.name.select(), 60);
 }
 
 // ============================================================ zone card (Home)
@@ -364,11 +468,35 @@ function zoneCard(z) {
       <button class="icon-btn" data-expand aria-expanded="${exp}" aria-label="Speaker volumes">${ic(exp ? 'chevDown' : 'chevRight', 'sm')}</button>
     </div>
     <div class="members" ${exp ? '' : 'hidden'}>
-      ${z.members.map((m, i) => `<label class="member-row"><span>${esc(z.member_names[i] || m)}</span>
-        <input type="range" min="0" max="100" value="${vol}" data-mvol="${esc(m)}" aria-label="${esc(z.member_names[i] || m)} volume" style="--p:${vol}%">
-        <span class="val">${vol}</span></label>`).join('')}
+      ${z.members.map((m, i) => { const mv = memberVol(z, m); return `<label class="member-row"><span>${esc(z.member_names[i] || m)}</span>
+        <input type="range" min="0" max="100" value="${mv}" data-mvol="${esc(m)}" aria-label="${esc(z.member_names[i] || m)} volume" style="--p:${mv}%">
+        <span class="val">${mv}</span></label>`; }).join('')}
     </div>
   </article>`;
+}
+
+// Per-Echo volume: last known level for that Echo, else the zone volume, else 30.
+function memberVol(z, serial) {
+  const known = S.memberVols[z.id] || z.member_volumes || {};
+  const v = known[serial];
+  return v != null ? v : (z.volume ?? 30);
+}
+// zone objects from /api/zones may not carry member_volumes; fetch the zone state to fill them in.
+async function loadMemberVols(zoneId) {
+  let st;
+  try { st = await api(`/api/zones/${zoneId}/state`, { quiet: true }); } catch { return; }
+  if (!st || !st.member_volumes) return;
+  S.memberVols[zoneId] = { ...st.member_volumes };
+  syncMemberSliders(zoneId);
+}
+function syncMemberSliders(zoneId) {
+  const card = $(`.zone[data-zid="${zoneId}"]`);
+  const z = S.zones.find((x) => x.id === zoneId);
+  if (!card || !z || S.interacting) return;
+  $$('[data-mvol]', card).forEach((inp) => {
+    const v = memberVol(z, inp.dataset.mvol);
+    inp.value = v; inp.style.setProperty('--p', `${v}%`); inp.nextElementSibling.textContent = v;
+  });
 }
 
 function bindZoneCard(card) {
@@ -384,12 +512,26 @@ function bindZoneCard(card) {
     $('.members', card).hidden = !open;
     $('[data-expand]', card).setAttribute('aria-expanded', open);
     $('[data-expand]', card).innerHTML = ic(open ? 'chevDown' : 'chevRight', 'sm');
+    if (open) loadMemberVols(id);
   };
-  const sendVol = debounce((level, member) => {
-    post(`/api/zones/${z().id}/volume`, member ? { level, member } : { level }).catch(() => {});
-  }, 400);
-  bindSlider($('[data-vol]', card), (v) => { $('[data-volval]', card).textContent = v; sendVol(v); });
-  $$('[data-mvol]', card).forEach((inp) => bindSlider(inp, (v) => { inp.nextElementSibling.textContent = v; sendVol(v, inp.dataset.mvol); }));
+  const senders = {};   // one debounce per slider, so moving two Echos quickly sends both
+  const sendVol = (level, member) => {
+    const k = member || '';
+    senders[k] = senders[k] || debounce((lv, m) => { post(`/api/zones/${z().id}/volume`, m ? { level: lv, member: m } : { level: lv }).catch(() => {}); }, 400);
+    senders[k](level, member);
+  };
+  bindSlider($('[data-vol]', card), (v) => {
+    $('[data-volval]', card).textContent = v;
+    // the group volume sets every Echo in the zone
+    const zz = z(); S.memberVols[zz.id] = Object.fromEntries(zz.members.map((m) => [m, v]));
+    $$('[data-mvol]', card).forEach((inp) => { inp.value = v; inp.style.setProperty('--p', `${v}%`); inp.nextElementSibling.textContent = v; });
+    sendVol(v);
+  });
+  $$('[data-mvol]', card).forEach((inp) => bindSlider(inp, (v) => {
+    inp.nextElementSibling.textContent = v;
+    const id = z().id; S.memberVols[id] = { ...(S.memberVols[id] || z().member_volumes || {}), [inp.dataset.mvol]: v };
+    sendVol(v, inp.dataset.mvol);
+  }));
 }
 
 // Range input: live fill, hold re-renders while dragging.
@@ -469,7 +611,8 @@ async function renderLibrary() {
       <div class="search">${ic('search', 'sm')}<input type="search" placeholder="Artists, albums, tracks" aria-label="Search library" value="${esc(L.q)}" data-q></div>
       <div class="lib-row"><div class="seg" role="group" aria-label="Browse by">
         <button data-mode="albums" aria-pressed="${L.mode === 'albums'}">Albums</button>
-        <button data-mode="artists" aria-pressed="${L.mode === 'artists'}">Artists A–Z</button></div>
+        <button data-mode="artists" aria-pressed="${L.mode === 'artists'}">Artists A–Z</button>
+        <button data-mode="playlists" aria-pressed="${L.mode === 'playlists'}">Playlists</button></div>
         <span class="stats" data-stats>${esc(statsLine())}</span></div>
     </div>
     <div data-results></div>`;
@@ -499,6 +642,23 @@ async function drawLibraryBody() {
       (r.albums.length ? `<div class="section-title">Albums</div><div class="grid">${r.albums.slice(0, 12).map(albumTile).join('')}</div>` : '') +
       (r.tracks.length ? `<div class="section-title">Tracks</div><div class="list">${r.tracks.map((t, i) => trackRow(t, i, { thumb: true })).join('')}</div>` : '');
     bindTracks(box, r.tracks, (t) => ({ type: 'library', track_ids: [t.id] }));
+    return;
+  }
+  if (L.mode === 'playlists') {
+    box.innerHTML = `<div class="lib-row" style="margin-bottom:8px"><span class="sub" data-plcount></span>
+        <button class="btn sm" data-newpl>${ic('plus', 'sm')}New playlist</button></div><div data-plist><div class="spinner"></div></div>`;
+    $('[data-newpl]', box).onclick = () => openNameSheet({
+      title: 'New playlist', action: 'Create',
+      onSave: async (name) => { const r = await post('/api/playlists', { name }); closeSheet(); location.hash = `#/library/playlist/${r.id}`; },
+    });
+    const list = await loadPlaylists();
+    const pb = $('[data-plist]', box);
+    if (!pb || S.lib.mode !== 'playlists') return;
+    $('[data-plcount]', box).textContent = list.length ? plural(list.length, 'playlist') : '';
+    pb.innerHTML = list.length ? `<div class="list">${list.map((p) => `<a class="row" href="#/library/playlist/${p.id}">
+        <span class="avatar pl">${ic('playlist', 'sm')}</span>
+        <span class="grow"><div class="t">${esc(p.name)}</div><div class="a">${plural(p.tracks || 0, 'track')}</div></span>${ic('chevRight', 'sm')}</a>`).join('')}</div>`
+      : `<div class="empty">${ic('playlist')}<h2>No playlists yet</h2><p>Create one here, or use “Add to playlist…” from any track’s ⋯ menu.</p></div>`;
     return;
   }
   if (L.mode === 'artists') {
@@ -562,11 +722,76 @@ async function renderAlbum(id) {
       <div>${a.artist_id ? `<a class="by" href="#/library/artist/${a.artist_id}">${esc(a.artist || '')}</a>` : esc(a.artist || '')}</div>
       <div class="sub">${[a.year, plural(a.tracks.length, 'track'), a.duration ? fmtLong(a.duration) : ''].filter(Boolean).join(' · ')}</div>
       <div class="hero-actions" style="margin-top:14px"><button class="btn primary" data-play>${ic('play', 'sm')}Play</button>
-        <button class="btn" data-shuffle>${ic('shuffle', 'sm')}Shuffle</button></div></div></div>
+        <button class="btn" data-shuffle>${ic('shuffle', 'sm')}Shuffle</button>
+        <button class="icon-btn" data-amenu aria-label="More options for ${esc(a.title)}">${ic('dots')}</button></div></div></div>
     <div class="list">${a.tracks.map((t, i) => trackRow(t, i, { albumArtist: a.artist })).join('')}</div>`;
   $('[data-play]', v).onclick = () => play({ type: 'library', album_id: a.id });
   $('[data-shuffle]', v).onclick = () => play({ type: 'library', album_id: a.id, shuffle: true });
   bindTracks(v, a.tracks, (t, i) => ({ type: 'library', album_id: a.id, start: i }));
+  const ids = a.tracks.map((t) => t.id);
+  $('[data-amenu]', v).onclick = () => openMenu(a.title, [
+    { icon: 'queueNext', label: 'Play next', fn: () => play({ type: 'library', track_ids: ids, mode: 'next' }) },
+    { icon: 'list', label: 'Add to queue', fn: () => play({ type: 'library', track_ids: ids, mode: 'add' }) },
+    { icon: 'playlistAdd', label: 'Add album to playlist…', fn: () => openAddToPlaylist(ids, a.title) },
+  ], a.artist || '');
+}
+
+async function renderPlaylist(id) {
+  const v = $('#view');
+  v.innerHTML = `<div class="page-head"><button class="back" data-back aria-label="Back">${ic('back')}</button><h1></h1>${zoneChip()}</div><div data-plbody><div class="spinner"></div></div>`;
+  $('[data-back]', v).onclick = () => { S.lib.mode = 'playlists'; S.lib.q = ''; location.hash = '#/library'; };
+  updateZoneChips();
+  let p;
+  try { p = await api(`/api/playlists/${id}`, { quiet: true }); } catch {
+    const b = $('[data-plbody]', v); if (b) b.innerHTML = `<div class="empty">${ic('playlist')}<h2>Playlist not found</h2><p>It may have been deleted.</p></div>`; return;
+  }
+  if (route().page !== 'playlist' || route().id !== id) return;
+  drawPlaylist(p);
+}
+
+function playlistCover(tracks) {
+  const arts = [...new Set(tracks.map((t) => t.album_id).filter(Boolean))].slice(0, 4);
+  if (arts.length < 4) return arts.length ? `<img src="/art/album/${arts[0]}" ${imgFallback} alt="">`
+    : `<div class="pl-blank">${ic('playlist')}</div>`;
+  return `<div class="mosaic">${arts.map((a) => `<img src="/art/album/${a}" ${imgFallback} alt="">`).join('')}</div>`;
+}
+
+function drawPlaylist(p) {
+  const v = $('#view');
+  const total = p.tracks.reduce((n, t) => n + (t.duration || 0), 0);
+  const body = `<div class="album-hero pl-hero"><div class="pl-cover">${playlistCover(p.tracks)}</div>
+    <div><div class="sub" style="text-transform:uppercase;letter-spacing:.08em;font-size:11.5px;font-weight:600">Playlist</div><h2>${esc(p.name)}</h2>
+      <div class="sub">${[plural(p.tracks.length, 'track'), total ? (total >= 60 ? fmtLong(total) : fmtDur(total)) : ''].filter(Boolean).join(' · ')}</div>
+      <div class="hero-actions" style="margin-top:14px"><button class="btn primary" data-play ${p.tracks.length ? '' : 'disabled'}>${ic('play', 'sm')}Play</button>
+        <button class="btn" data-shuffle ${p.tracks.length ? '' : 'disabled'}>${ic('shuffle', 'sm')}Shuffle</button>
+        <button class="icon-btn" data-pmenu aria-label="Playlist options">${ic('dots')}</button></div></div></div>
+    ${p.tracks.length ? `<div class="list">${p.tracks.map((t, i) => trackRow(t, i, { thumb: true })).join('')}</div>`
+      : `<div class="empty" style="padding-top:24px"><p>This playlist is empty.<br>Add tracks with “Add to playlist…” from any track or album menu.</p>
+        <a class="btn" href="#/library">${ic('library', 'sm')}Browse library</a></div>`}`;
+  const box = $('[data-plbody]', v);
+  if (!box) return;
+  box.innerHTML = body;
+  const pl = { type: 'library', playlist_id: p.id };
+  const bp = $('[data-play]', v), bs = $('[data-shuffle]', v);
+  bp.onclick = () => play(pl);
+  bs.onclick = () => play({ ...pl, shuffle: true });
+  $$('[data-track]', v).forEach((b) => { b.onclick = () => play({ ...pl, start: +b.dataset.track }); });
+  $$('[data-tmenu]', v).forEach((b) => {
+    const i = +b.dataset.tmenu;
+    b.onclick = () => openTrackMenu(p.tracks[i], [{ icon: 'x', label: 'Remove from playlist', danger: true, fn: async () => {
+      try { const np = await api(`/api/playlists/${p.id}`, { method: 'PATCH', body: { remove: i } }); toast('Removed from playlist', 'ok', 1800); drawPlaylist(np); } catch { /* toast */ }
+    } }]);
+  });
+  $('[data-pmenu]', v).onclick = () => openMenu(p.name, [
+    { icon: 'edit', label: 'Rename', fn: () => openNameSheet({
+      title: 'Rename playlist', value: p.name, action: 'Save',
+      onSave: async (name) => { const np = await api(`/api/playlists/${p.id}`, { method: 'PATCH', body: { name } }); closeSheet(); S.playlists = null; drawPlaylist(np); },
+    }) },
+    { icon: 'trash', label: 'Delete playlist', danger: true, fn: async () => {
+      if (!confirm(`Delete playlist “${p.name}”? This can’t be undone.`)) return;
+      try { await api(`/api/playlists/${p.id}`, { method: 'DELETE' }); toast('Playlist deleted', 'ok', 2000); S.playlists = null; S.lib.mode = 'playlists'; S.lib.q = ''; location.hash = '#/library'; } catch { /* toast */ }
+    } },
+  ], plural(p.tracks.length, 'track'));
 }
 
 async function renderArtist(id) {
@@ -593,7 +818,7 @@ async function renderRadio() {
       <button class="btn sm ${S.radioEdit ? 'primary' : 'ghost'}" data-edit aria-pressed="${S.radioEdit}">${ic(S.radioEdit ? 'check' : 'edit', 'sm')}${S.radioEdit ? 'Done' : 'Edit'}</button></div>
     <div data-stations><div class="spinner"></div></div>`;
   updateZoneChips();
-  $('[data-add]', v).onclick = openAddStation;
+  $('[data-add]', v).onclick = () => openStationEditor(null);
   $('[data-edit]', v).onclick = () => { S.radioEdit = !S.radioEdit; renderRadio(); };
   let list = [];
   try { list = await api('/api/radio'); } catch { return; }
@@ -601,17 +826,23 @@ async function renderRadio() {
   if (!box) return;
   if (!list.length) { box.innerHTML = `<div class="empty">${ic('radio')}<h2>No stations</h2><p>Add an internet radio stream to get started.</p></div>`; return; }
   box.innerHTML = `<div class="grid stations ${S.radioEdit ? 'editing' : ''}">${list.map((s) => `<div class="station" data-sid="${s.id}">
-      <button class="tile" data-play="${s.id}" style="width:100%" aria-label="Play ${esc(s.name)}">
+      <button class="tile" data-play="${s.id}" style="width:100%" aria-label="${S.radioEdit ? 'Edit' : 'Play'} ${esc(s.name)}">
         <div class="logo" style="--h:${hue(s.name)}">${s.logo ? `<img src="${esc(s.logo)}" alt="" loading="lazy" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'init',textContent:${esc(JSON.stringify(initials(s.name)))}}))">`
           : `<span class="init">${esc(initials(s.name))}</span>`}</div>
         <div class="t">${esc(s.name)}</div></button>
-      ${S.radioEdit ? `<button class="del" data-del="${s.id}" aria-label="Delete ${esc(s.name)}">${ic('x', 'sm')}</button>` : ''}</div>`).join('')}</div>`;
+      ${S.radioEdit ? `<button class="del" data-del="${s.id}" aria-label="Delete ${esc(s.name)}">${ic('x', 'sm')}</button>
+        <span class="edit-badge" aria-hidden="true">${ic('edit', 'sm')}</span>` : ''}</div>`).join('')}</div>
+    ${S.radioEdit ? '<p class="sub" style="text-align:center;margin-top:16px">Tap a station to edit it.</p>' : ''}`;
   $$('[data-play]', box).forEach((b) => {
     let timer = null, long = false;
     b.addEventListener('pointerdown', () => { long = false; timer = setTimeout(() => { long = true; S.radioEdit = true; renderRadio(); }, 600); });
     ['pointerup', 'pointerleave', 'pointercancel'].forEach((e) => b.addEventListener(e, () => clearTimeout(timer)));
     b.addEventListener('contextmenu', (e) => e.preventDefault());
-    b.onclick = () => { if (long || S.radioEdit) return; play({ type: 'radio', station_id: +b.dataset.play }); };
+    b.onclick = () => {
+      if (long) return;
+      if (S.radioEdit) { openStationEditor(list.find((x) => x.id === +b.dataset.play)); return; }
+      play({ type: 'radio', station_id: +b.dataset.play });
+    };
   });
   $$('[data-del]', box).forEach((b) => {
     b.onclick = async () => {
@@ -634,23 +865,28 @@ function markPlayingStation() {
   const np = z && z.state !== 'stopped' ? npOf(z) : null;
   $$('.station').forEach((el) => el.classList.toggle('playing', !!np && np.station_id === +el.dataset.sid));
 }
-function openAddStation() {
+// Add (st = null) or edit a station. Editing uses PATCH so the station keeps its id (and its place in history).
+function openStationEditor(st) {
   const sheet = openSheet({
-    title: 'Add station',
-    body: `<form data-form><label class="field"><span>Name</span><input type="text" name="name" required autocomplete="off"></label>
-      <label class="field"><span>Stream URL</span><input type="url" name="url" required placeholder="https://…" autocomplete="off"></label>
-      <label class="field"><span>Logo URL (optional)</span><input type="url" name="logo" placeholder="https://…" autocomplete="off"></label></form>`,
-    foot: '<button class="btn" data-cancel>Cancel</button><button class="btn primary" data-save>Add</button>',
+    title: st ? 'Edit station' : 'Add station',
+    body: `<form data-form><label class="field"><span>Name</span><input type="text" name="name" required autocomplete="off" value="${esc(st ? st.name : '')}"></label>
+      <label class="field"><span>Stream URL</span><input type="url" name="url" required placeholder="https://…" autocomplete="off" value="${esc(st ? st.url : '')}"></label>
+      <label class="field"><span>Logo URL (optional)</span><input type="url" name="logo" placeholder="https://…" autocomplete="off" value="${esc(st && st.logo ? st.logo : '')}"></label></form>`,
+    foot: `<button class="btn" data-cancel>Cancel</button><button class="btn primary" data-save>${st ? 'Save' : 'Add'}</button>`,
   });
   const form = $('[data-form]', sheet);
   $('[data-cancel]', sheet).onclick = closeSheet;
   const save = async () => {
     if (!form.reportValidity()) return;
     const f = new FormData(form);
+    const body = { name: f.get('name').trim(), url: f.get('url').trim(), logo: f.get('logo').trim() || null };
     try {
-      await post('/api/radio', { name: f.get('name').trim(), url: f.get('url').trim(), logo: f.get('logo').trim() || null });
-      closeSheet(); toast('Station added', 'ok', 2000); renderRadio();
-    } catch { /* toast shown */ }
+      if (st) await api(`/api/radio/${st.id}`, { method: 'PATCH', body });
+      else await post('/api/radio', body);
+      closeSheet(); toast(st ? 'Station saved' : 'Station added', 'ok', 2000); renderRadio();
+    } catch (e) {
+      if (e.status === 409) { form.name.focus(); form.name.select(); }   // name clash: toast already explains
+    }
   };
   $('[data-save]', sheet).onclick = save;
   form.onsubmit = (e) => { e.preventDefault(); save(); };
@@ -741,6 +977,7 @@ function renderSettings() {
   v.innerHTML = `<div class="page-head"><h1>Settings</h1></div>
     <div class="settings-grid">
       <section class="card" data-alexa aria-label="Alexa"></section>
+      <section class="card" data-prefs aria-label="Playback settings"><div class="spinner"></div></section>
       <section class="card" data-library aria-label="Library"></section>
       <section class="card" data-output aria-label="Output"></section>
       <section class="card wide" aria-label="Logs">
@@ -753,7 +990,67 @@ function renderSettings() {
   $('[data-logrefresh]', v).onclick = loadLogs;
   renderSettingsCards();
   refreshStatus();
+  loadSettings();
   loadLogs();
+}
+
+async function loadSettings() {
+  try { S.settings = await api('/api/settings', { quiet: true }); } catch { /* keep old */ }
+  await loadDevices();
+  renderPrefs();
+}
+
+const RESTORE_LABELS = { on_stop: 'When playback stops', after_launch: 'Right after launch', never: 'Never (manual)' };
+const FORMAT_LABELS = { mp3: 'MP3 (320 kbps)', aac: 'AAC' };
+
+// Editable settings. Each control saves itself on change; the server's answer is the new truth.
+function renderPrefs(force = false) {
+  const box = $('[data-prefs]');
+  if (!box) return;
+  const st = S.settings;
+  if (!st) { box.innerHTML = `<h2>${ic('gear', 'sm')}Playback</h2><p class="sub">Couldn’t load settings.</p>`; return; }
+  if (!force && box.contains(document.activeElement) && document.activeElement.matches('input, select')) return;   // don't yank a field mid-edit
+  const opts = st.options || {};
+  const speakers = ((S.devices && S.devices.speakers) || []).map((d) => d.name).filter(Boolean);
+  if (st.trigger_device && !speakers.includes(st.trigger_device)) speakers.unshift(st.trigger_device);
+  const saved = S.zones.filter((z) => z.saved);
+  const sel = (key, values, labels = {}) => `<select data-set="${key}" id="set-${key}">${values.map((x) =>
+    `<option value="${esc(x)}" ${String(st[key] ?? '') === String(x) ? 'selected' : ''}>${esc(labels[x] || x)}</option>`).join('')}</select>`;
+  box.innerHTML = `<h2>${ic('gear', 'sm')}Playback</h2>
+    <div class="form-grid">
+      <label for="set-trigger_device">Trigger Echo<small>The Echo whose room group launches playback</small></label>
+      ${speakers.length ? sel('trigger_device', speakers) : `<input type="text" data-set="trigger_device" id="set-trigger_device" value="${esc(st.trigger_device || '')}" placeholder="Echo name">`}
+      <label for="set-trigger_phrase">Trigger phrase<small>What Open House says to Alexa to start the stream</small></label>
+      <input type="text" data-set="trigger_phrase" id="set-trigger_phrase" value="${esc(st.trigger_phrase || '')}" autocomplete="off">
+      <label for="set-trigger_restore">Restore room group<small>When to put the trigger Echo’s group back</small></label>
+      ${sel('trigger_restore', opts.trigger_restore || [st.trigger_restore], RESTORE_LABELS)}
+      <label for="set-output_format">Stream format</label>
+      ${sel('output_format', opts.output_format || [st.output_format], FORMAT_LABELS)}
+      <label for="set-default_zone">Default zone<small>Used when Alexa is asked to play without a zone</small></label>
+      <select data-set="default_zone" id="set-default_zone"><option value="" ${st.default_zone == null ? 'selected' : ''}>None</option>
+        ${saved.map((z) => `<option value="${z.id}" ${st.default_zone === z.id ? 'selected' : ''}>${esc(z.name)}</option>`).join('')}</select>
+    </div>`;
+  $$('[data-set]', box).forEach((el) => {
+    el.addEventListener('change', () => saveSetting(el));
+    if (el.tagName === 'INPUT') el.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); el.blur(); } });
+  });
+}
+
+async function saveSetting(el) {
+  const key = el.dataset.set;
+  let val = el.value;
+  if (key === 'default_zone') val = val === '' ? null : +val;
+  else { val = val.trim(); if (!val) { toast('This can’t be empty', 'error'); renderPrefs(true); return; } }
+  if (S.settings && S.settings[key] === val) return;
+  el.disabled = true;
+  try {
+    S.settings = await api('/api/settings', { method: 'PATCH', body: { [key]: val } });
+    toast('Saved', 'ok', 1500);
+    if (key === 'default_zone') refreshZones();
+    if (key === 'trigger_device') refreshStatus();
+  } catch { /* toast shows the server's reason (e.g. 409: restore the trigger first) */ }
+  el.disabled = false;
+  renderPrefs(true);
 }
 
 function renderSettingsCards() {
@@ -768,12 +1065,11 @@ function renderSettingsCards() {
       <dt>Trigger room group</dt><dd>${esc(fmtAny(a.trigger_room_group))}</dd>
       <dt>Pointed at</dt><dd>${esc(fmtAny(a.pointed_at))}</dd>
       <dt>Backup pending</dt><dd>${a.backup_pending ? 'Yes — restore when done' : 'No'}</dd>
-      <dt>Restore</dt><dd>${esc(st.settings.trigger_restore || '—')}</dd>
-      <dt>Last refresh</dt><dd>${esc(typeof a.last_refresh === 'number' ? ago(a.last_refresh) : fmtAny(a.last_refresh))}</dd>
-      <dt>Default zone</dt><dd>${esc((S.zones.find((z) => z.default) || {}).name || 'none')} · <a href="#/zones" style="color:var(--accent)">change</a></dd></dl>
+      <dt>Last refresh</dt><dd>${esc(typeof a.last_refresh === 'number' ? ago(a.last_refresh) : fmtAny(a.last_refresh))}</dd></dl>
     ${a.notes && a.notes.length ? `<ul class="notes">${a.notes.map((n) => `<li>${esc(fmtAny(n))}</li>`).join('')}</ul>` : ''}
     <div class="actions"><button class="btn sm" data-refresh>${ic('refresh', 'sm')}Refresh devices</button>
-      <button class="btn sm" data-restore>Restore trigger room group</button></div>`;
+      <button class="btn sm" data-restore>Restore trigger room group</button>
+      <button class="btn sm ghost" data-relogin>${ic('login', 'sm')}Re-login to Amazon</button></div>`;
   $('[data-refresh]', al).onclick = async (e) => {
     e.currentTarget.disabled = true;
     try { const s = await post('/api/alexa/refresh'); S.status.alexa = s; S.devices = null; toast('Devices refreshed', 'ok', 2000); } catch { /* toast */ }
@@ -783,6 +1079,12 @@ function renderSettingsCards() {
     e.currentTarget.disabled = true;
     try { const r = await post('/api/alexa/restore'); toast(r.restored ? 'Trigger room group restored' : 'Nothing to restore', 'ok'); } catch { /* toast */ }
     refreshStatus();
+  };
+  $('[data-relogin]', al).onclick = async (e) => {
+    if (!confirm('Drop the Amazon session and log in again?\n\nSaved cookies are tried first, but this may need a fresh OTP login. Playback may be interrupted.')) return;
+    const b = e.currentTarget; b.disabled = true; b.lastChild.textContent = 'Logging in…';
+    try { const s = await post('/api/alexa/relogin'); S.status.alexa = s; S.devices = null; toast(s.connected ? 'Logged in to Amazon' : 'Re-login finished — not connected', s.connected ? 'ok' : 'error'); } catch { /* toast */ }
+    renderSettingsCards(); renderBanner();
   };
 
   const lib = st.library || {};
@@ -801,8 +1103,7 @@ function renderSettingsCards() {
   $('[data-full]', li).onclick = () => rescan(true);
 
   ou.innerHTML = `<h2>${ic('speaker', 'sm')}Output</h2>
-    <dl class="kv"><dt>Format</dt><dd>${esc(st.settings.output_format || '—')}</dd>
-      <dt>Public URL</dt><dd><code>${esc(st.settings.public_base_url || '—')}</code></dd>
+    <dl class="kv"><dt>Public URL</dt><dd><code>${esc(st.settings.public_base_url || '—')}</code></dd>
       <dt>Receivers</dt><dd>${esc(Object.entries(st.receivers || {}).filter(([, on]) => on).map(([k]) => ({ spotify: 'Spotify Connect', airplay: 'AirPlay' }[k] || k)).join(', ') || 'none')}</dd>
       <dt>Sessions</dt><dd>${(st.sessions || []).length}</dd>
       <dt>Uptime</dt><dd>${esc(fmtLong(st.uptime))}</dd></dl>`;
@@ -866,6 +1167,7 @@ function route() {
   const parts = (location.hash.replace(/^#\/?/, '') || 'home').split('/');
   if (parts[0] === 'library' && parts[1] === 'album' && parts[2]) return { page: 'album', tab: 'library', id: +parts[2] };
   if (parts[0] === 'library' && parts[1] === 'artist' && parts[2]) return { page: 'artist', tab: 'library', id: +parts[2] };
+  if (parts[0] === 'library' && parts[1] === 'playlist' && parts[2]) return { page: 'playlist', tab: 'library', id: +parts[2] };
   const page = ['home', 'library', 'radio', 'zones', 'settings'].includes(parts[0]) ? parts[0] : 'home';
   return { page, tab: page };
 }
@@ -875,7 +1177,7 @@ function render() {
   closeSheet();
   $$('.nav a').forEach((a) => (a.dataset.tab === r.tab ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
   const fn = { home: renderHome, library: renderLibrary, radio: renderRadio, zones: renderZones, settings: renderSettings,
-    album: () => renderAlbum(r.id), artist: () => renderArtist(r.id) }[r.page];
+    album: () => renderAlbum(r.id), artist: () => renderArtist(r.id), playlist: () => renderPlaylist(r.id) }[r.page];
   fn();
   renderMini();
   window.scrollTo(0, 0);
@@ -888,8 +1190,25 @@ function connectEvents() {
   const data = (e) => { try { return JSON.parse(e.data); } catch { return {}; } };
   es.onopen = () => { conn.className = 'conn on'; conn.title = 'Live updates connected'; refreshZones(); refreshStatus(); };
   es.onerror = () => { conn.className = 'conn off'; conn.title = 'Live updates reconnecting…'; };
-  es.addEventListener('session', refreshZonesSoon);
-  es.addEventListener('zone_state', refreshZonesSoon);
+  es.addEventListener('session', (e) => {
+    const d = data(e);
+    if (d.zone_id != null) noteQueueVersion(d.zone_id, d);
+    refreshZonesSoon();
+  });
+  es.addEventListener('zone_state', (e) => {
+    const d = data(e);
+    if (d.zone_id != null) {
+      if (d.member_volumes) { S.memberVols[d.zone_id] = { ...d.member_volumes }; syncMemberSliders(d.zone_id); }
+      noteQueueVersion(d.zone_id, d.session);
+    }
+    refreshZonesSoon();
+  });
+  es.addEventListener('settings', (e) => {
+    const { type, ts, ...st } = data(e);
+    if (!st.options) return;
+    S.settings = st;
+    if (route().page === 'settings') renderPrefs();
+  });
   es.addEventListener('zones', refreshZonesSoon);
   es.addEventListener('zone', (e) => {
     const d = data(e);

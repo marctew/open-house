@@ -178,25 +178,31 @@ def create_app(settings=None, client=None, verifier=None, start_background: bool
     async def alexa_status():
         return ctx.bridge.status_dict()
 
+    def alexa_on():
+        if not settings.alexa_enabled:
+            err(ValueError("Alexa is disabled (ALEXA_ENABLED=false)"), 409)
+
     @app.post("/api/alexa/refresh")
     async def alexa_refresh():
+        alexa_on()
         try:
             await ctx.bridge.refresh()
-        except AlexaError as e:
+        except Exception as e:
             ctx.bridge._fail("refresh", str(e))
-            err(e, 502)
+            err(AlexaError(str(e)), 502)
         return ctx.bridge.status_dict()
 
     @app.post("/api/alexa/relogin")
     async def alexa_relogin():
         """Drop the session and reconnect (saved cookies first, then a full OTP login)."""
+        alexa_on()
         ctx.client.connected = False
         ctx.client.last_login_attempt = 0.0
         try:
             await ctx.bridge.refresh()
-        except AlexaError as e:
+        except Exception as e:
             ctx.bridge._fail("relogin", str(e))
-            err(e, 502)
+            err(AlexaError(str(e)), 502)
         return ctx.bridge.status_dict()
 
     # ------------------------------------------------------------------ settings
@@ -264,7 +270,7 @@ def create_app(settings=None, client=None, verifier=None, start_background: bool
                 "member_names": [names.get(m, m) for m in z["members"]], "default": bool(z["is_default"]),
                 "saved": bool(z["saved"]), "alexa_group_serial": z["alexa_group_serial"],
                 "ready_in": st["ready_in"], "state": st["state"], "session": st["session"],
-                "volume": st["volume"]}
+                "volume": st["volume"], "member_volumes": st.get("member_volumes", {})}
 
     @app.get("/api/zones")
     async def zones(all: bool = False):
@@ -464,6 +470,9 @@ def create_app(settings=None, client=None, verifier=None, start_background: bool
         ctx.db.one("SELECT id FROM playlists WHERE id=?", (pid,)) or err(KeyError("no playlist"), 404)
         with ctx.db.tx():
             if body.get("name"):
+                clash = ctx.db.one("SELECT 1 FROM playlists WHERE name=? AND id<>?", (body["name"].strip(), pid))
+                if clash:
+                    err(ValueError("a playlist with that name exists"), 409)
                 ctx.db.exec("UPDATE playlists SET name=? WHERE id=?", (body["name"].strip(), pid))
             ids = [r["track_id"] for r in ctx.db.all(
                 "SELECT track_id FROM playlist_items WHERE playlist_id=? ORDER BY position", (pid,))]
@@ -493,6 +502,8 @@ def create_app(settings=None, client=None, verifier=None, start_background: bool
     async def radio_add(body: dict = Body(...)):
         if not body.get("name") or not body.get("url"):
             err(ValueError("name and url needed"))
+        if ctx.db.one("SELECT 1 FROM stations WHERE name=?", (body["name"],)) and not body.get("replace"):
+            err(ValueError("a station with that name exists"), 409)
         cur = ctx.db.exec("INSERT INTO stations(name, url, logo, codec, sort) VALUES (?,?,?,?,?) "
                           "ON CONFLICT(name) DO UPDATE SET url=excluded.url, logo=excluded.logo RETURNING id",
                           (body["name"], body["url"], body.get("logo"), body.get("codec"), body.get("sort", 100)))
