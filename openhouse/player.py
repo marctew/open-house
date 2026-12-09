@@ -127,6 +127,7 @@ class Player:
         return {"zone_id": zone_id, "name": z.get("name"), "members": z.get("members"),
                 "alexa_group_serial": z.get("alexa_group_serial"), "ready_in": round(ready_in),
                 "volume": self.volumes.get(zone_id, z.get("volume")),
+                "member_volumes": {m: self.db.get_setting(f"vol:{m}") for m in z.get("members") or []},
                 "session": sess.info() if sess else None,
                 "state": sess.state if sess else "stopped"}
 
@@ -385,6 +386,8 @@ class Player:
     async def set_volume(self, zone_id: int, level: int, member: str | None = None) -> dict:
         zone = self.zone(zone_id)
         await self.bridge.set_volume(zone, level, member)
+        for m in ([member] if member else zone["members"]):
+            self.db.set_setting(f"vol:{m}", level)
         if not member:
             self.volumes[zone_id] = level
             self.db.exec("UPDATE zones SET volume=? WHERE id=?", (level, zone_id))

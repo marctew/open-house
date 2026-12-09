@@ -62,6 +62,15 @@ def setup_logging(settings) -> logging.Logger:
     return skill_log
 
 
+# Settings the UI may change at runtime (stored in the DB, applied over .env at start-up).
+EDITABLE = {
+    "trigger_restore": ("on_stop", "after_launch", "never"),
+    "output_format": ("mp3", "aac"),
+    "trigger_phrase": None,
+    "trigger_device": None,
+}
+
+
 class Ctx:
     """Everything the routes need, built once."""
 
@@ -79,6 +88,9 @@ class Ctx:
         self.mqtt = None
         self.tasks: list[asyncio.Task] = []
         self.started = time.time()
+        for k, v in (self.db.get_setting("overrides") or {}).items():   # settings changed in the UI
+            if k in EDITABLE:
+                setattr(settings, k, v)
 
 
 def create_app(settings=None, client=None, verifier=None, start_background: bool = True) -> FastAPI:
@@ -146,6 +158,7 @@ def create_app(settings=None, client=None, verifier=None, start_background: bool
                 "sessions": [s.info() for s in ctx.player.sessions.values()],
                 "receivers": ctx.receivers.available(), "last_error": ctx.events.last_error,
                 "settings": {"trigger_device": settings.trigger_device, "trigger_restore": settings.trigger_restore,
+                             "trigger_phrase": settings.trigger_phrase,
                              "output_format": settings.output_format, "music_root": str(settings.music_root),
                              "public_base_url": settings.public_base_url},
                 "uptime": round(time.time() - ctx.started)}
@@ -173,6 +186,67 @@ def create_app(settings=None, client=None, verifier=None, start_background: bool
             ctx.bridge._fail("refresh", str(e))
             err(e, 502)
         return ctx.bridge.status_dict()
+
+    @app.post("/api/alexa/relogin")
+    async def alexa_relogin():
+        """Drop the session and reconnect (saved cookies first, then a full OTP login)."""
+        ctx.client.connected = False
+        ctx.client.last_login_attempt = 0.0
+        try:
+            await ctx.bridge.refresh()
+        except AlexaError as e:
+            ctx.bridge._fail("relogin", str(e))
+            err(e, 502)
+        return ctx.bridge.status_dict()
+
+    # ------------------------------------------------------------------ settings
+    def settings_out() -> dict:
+        d = ctx.db.one("SELECT id FROM zones WHERE is_default=1")
+        return {**{k: getattr(settings, k) for k in EDITABLE},
+                "default_zone": d["id"] if d else None,
+                "options": {k: v for k, v in EDITABLE.items() if v},
+                "music_root": str(settings.music_root), "public_base_url": settings.public_base_url}
+
+    @app.get("/api/settings")
+    async def get_settings():
+        return settings_out()
+
+    @app.patch("/api/settings")
+    async def patch_settings(body: dict = Body(...)):
+        overrides = ctx.db.get_setting("overrides") or {}
+        refresh = False
+        for k, v in body.items():
+            if k == "default_zone":
+                if v is None:
+                    ctx.db.exec("UPDATE zones SET is_default=0")
+                else:
+                    ctx.db.zone(int(v)) or err(KeyError("no such zone"), 404)
+                    ctx.db.exec("UPDATE zones SET is_default=(id=?)", (int(v),))
+                continue
+            if k not in EDITABLE:
+                err(ValueError(f"{k} can't be changed here"))
+            allowed = EDITABLE[k]
+            v = str(v).strip()
+            if not v or (allowed and v not in allowed):
+                err(ValueError(f"bad value for {k}"))
+            if k == "trigger_device" and v != settings.trigger_device:
+                st = ctx.bridge.status_dict()
+                if st.get("backup_pending") or st.get("pointed_at"):
+                    err(ValueError("restore the current trigger first (Settings → Restore)"), 409)
+                if not ctx.bridge.find_device(v):
+                    err(ValueError(f"no Echo called {v!r}"))
+                refresh = True
+            setattr(settings, k, v)
+            overrides[k] = v
+        ctx.db.set_setting("overrides", overrides)
+        if refresh:
+            try:
+                await ctx.bridge.refresh()
+            except AlexaError as e:
+                ctx.bridge._fail("refresh", str(e))
+        ctx.events.publish("settings", **settings_out())
+        ctx.events.publish("zones")
+        return settings_out()
 
     @app.post("/api/alexa/restore")
     async def alexa_restore():
@@ -384,6 +458,27 @@ def create_app(settings=None, client=None, verifier=None, start_background: bool
         p["tracks"] = store.playlist_tracks(ctx.db, pid)
         return p
 
+    @app.patch("/api/playlists/{pid}")
+    async def playlist_update(pid: int, body: dict = Body(...)):
+        """Rename, append track_ids, remove an item by position, or replace the whole order."""
+        ctx.db.one("SELECT id FROM playlists WHERE id=?", (pid,)) or err(KeyError("no playlist"), 404)
+        with ctx.db.tx():
+            if body.get("name"):
+                ctx.db.exec("UPDATE playlists SET name=? WHERE id=?", (body["name"].strip(), pid))
+            ids = [r["track_id"] for r in ctx.db.all(
+                "SELECT track_id FROM playlist_items WHERE playlist_id=? ORDER BY position", (pid,))]
+            if body.get("track_ids") is not None and body.get("replace"):
+                ids = [int(t) for t in body["track_ids"]]
+            elif body.get("track_ids"):
+                ids += [int(t) for t in body["track_ids"]]
+            if body.get("remove") is not None and 0 <= int(body["remove"]) < len(ids):
+                ids.pop(int(body["remove"]))
+            ctx.db.exec("DELETE FROM playlist_items WHERE playlist_id=?", (pid,))
+            for n, tid in enumerate(ids):
+                ctx.db.exec("INSERT INTO playlist_items(playlist_id, position, track_id) VALUES (?,?,?)",
+                            (pid, n, tid))
+        return await playlist(pid)
+
     @app.delete("/api/playlists/{pid}")
     async def playlist_delete(pid: int):
         ctx.db.exec("DELETE FROM playlists WHERE id=?", (pid,))
@@ -402,6 +497,19 @@ def create_app(settings=None, client=None, verifier=None, start_background: bool
                           "ON CONFLICT(name) DO UPDATE SET url=excluded.url, logo=excluded.logo RETURNING id",
                           (body["name"], body["url"], body.get("logo"), body.get("codec"), body.get("sort", 100)))
         return {"id": cur.fetchone()[0]}
+
+    @app.patch("/api/radio/{sid}")
+    async def radio_update(sid: int, body: dict = Body(...)):
+        st = ctx.db.one("SELECT * FROM stations WHERE id=?", (sid,)) or err(KeyError("no station"), 404)
+        new = {k: body.get(k, st[k]) for k in ("name", "url", "logo", "codec", "sort")}
+        if not new["name"] or not new["url"]:
+            err(ValueError("name and url needed"))
+        try:
+            ctx.db.exec("UPDATE stations SET name=?, url=?, logo=?, codec=?, sort=? WHERE id=?",
+                        (new["name"], new["url"], new["logo"], new["codec"], new["sort"], sid))
+        except Exception:
+            err(ValueError("a station with that name exists"), 409)
+        return ctx.db.one("SELECT * FROM stations WHERE id=?", (sid,))
 
     @app.delete("/api/radio/{sid}")
     async def radio_delete(sid: int):

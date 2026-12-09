@@ -248,4 +248,5 @@ class LibrarySource(Source):
     def state(self) -> dict:
         q = self.queue
         return {"type": self.kind, "now_playing": self.now_playing(),
-                "queue": {"position": q.pos, "length": len(q.order), "shuffle": q.shuffle, "repeat": q.repeat}}
+                "queue": {"position": q.pos, "length": len(q.order), "shuffle": q.shuffle, "repeat": q.repeat,
+                          "version": q.version}}

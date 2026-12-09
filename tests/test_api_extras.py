@@ -1,0 +1,69 @@
+"""Settings, radio edit, playlist edit and per-member volume endpoints."""
+from __future__ import annotations
+
+from fastapi.testclient import TestClient
+
+from openhouse.api.app import create_app
+
+
+def client(settings, fake):
+    settings.api_token = "t"   # TestClient's host isn't on the LAN
+    return TestClient(create_app(settings, client=fake, start_background=False),
+                      headers={"Authorization": "Bearer t"})
+
+
+def test_settings_patch_and_persist(settings, fake):
+    with client(settings, fake) as c:
+        r = c.get("/api/settings").json()
+        assert r["trigger_restore"] == "on_stop" and "after_launch" in r["options"]["trigger_restore"]
+        assert c.patch("/api/settings", json={"trigger_restore": "after_launch"}).json()["trigger_restore"] \
+            == "after_launch"
+        assert c.patch("/api/settings", json={"trigger_restore": "sometimes"}).status_code == 400
+        assert c.patch("/api/settings", json={"music_root": "/etc"}).status_code == 400
+        z = c.post("/api/zones", json={"name": "Upstairs", "members": ["A", "B"]}).json()
+        assert c.patch("/api/settings", json={"default_zone": z["id"]}).json()["default_zone"] == z["id"]
+        assert c.patch("/api/settings", json={"default_zone": None}).json()["default_zone"] is None
+    settings.trigger_restore = "on_stop"          # a fresh start re-applies the stored override
+    with client(settings, fake) as c:
+        assert c.get("/api/settings").json()["trigger_restore"] == "after_launch"
+
+
+async def test_trigger_device_change_checks_device(settings, fake):
+    with client(settings, fake) as c:
+        await c.app.state.ctx.bridge.refresh()
+        assert c.patch("/api/settings", json={"trigger_device": "No Such Echo"}).status_code == 400
+
+
+def test_radio_patch(settings, fake):
+    with client(settings, fake) as c:
+        sid = c.post("/api/radio", json={"name": "Test FM", "url": "http://a/1"}).json()["id"]
+        r = c.patch(f"/api/radio/{sid}", json={"name": "Test FM 2"}).json()
+        assert r["name"] == "Test FM 2" and r["url"] == "http://a/1"
+        names = [s["name"] for s in c.get("/api/radio").json()]
+        assert "Test FM 2" in names and "Test FM" not in names
+        clash = c.get("/api/radio").json()[0]["name"]
+        assert c.patch(f"/api/radio/{sid}", json={"name": clash}).status_code == 409
+
+
+def test_playlist_patch(settings, fake, music):
+    with client(settings, fake) as c:
+        c.app.state.ctx.indexer.scan()
+        ids = [r["id"] for r in c.app.state.ctx.db.all("SELECT id FROM tracks ORDER BY id LIMIT 3")]
+        assert len(ids) == 3
+        pid = c.post("/api/playlists", json={"name": "Mix", "track_ids": ids[:2]}).json()["id"]
+        p = c.patch(f"/api/playlists/{pid}", json={"track_ids": [ids[2]], "name": "Mix 2"}).json()
+        assert p["name"] == "Mix 2" and [t["id"] for t in p["tracks"]] == ids
+        p = c.patch(f"/api/playlists/{pid}", json={"remove": 0}).json()
+        assert [t["id"] for t in p["tracks"]] == ids[1:]
+
+
+async def test_member_volumes(settings, fake):
+    with client(settings, fake) as c:
+        ctx = c.app.state.ctx
+        await ctx.bridge.refresh()
+        members = [d["serial"] for d in ctx.bridge.speakers()][:2]
+        z = c.post("/api/zones", json={"name": "Pair", "members": members}).json()
+        await ctx.player.set_volume(z["id"], 40)
+        st = await ctx.player.set_volume(z["id"], 25, member=members[0])
+        assert st["volume"] == 40
+        assert st["member_volumes"] == {members[0]: 25, members[1]: 40}
