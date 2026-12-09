@@ -137,6 +137,11 @@ class AlexaClient:
         except Exception as e:
             raise AlexaError(f"{what}: {e!r}") from e
 
+    async def _ready(self) -> None:
+        """Connect before arguments that capture self.login are built (it is None until then)."""
+        if not self.connected:
+            await self.connect()
+
     def _api(self, d: dict):
         from alexapy import AlexaAPI
 
@@ -151,6 +156,7 @@ class AlexaClient:
     async def devices(self) -> list[dict]:
         from alexapy import AlexaAPI
 
+        await self._ready()
         raw = await self._call("get_devices", AlexaAPI.get_devices, self.login)
         if raw is None:
             raise AlexaError("get_devices returned nothing")
@@ -159,6 +165,7 @@ class AlexaClient:
     async def music_groups(self) -> list[dict]:
         from alexapy import AlexaAPI
 
+        await self._ready()
         raw = await self._call("get_multiroom_music_groups", AlexaAPI.get_multiroom_music_groups, self.login)
         if raw is None:
             raise AlexaError("get_multiroom_music_groups returned nothing")
@@ -170,6 +177,7 @@ class AlexaClient:
     async def room_groups(self) -> list[dict]:
         from alexapy import AlexaAPI
 
+        await self._ready()
         raw = await self._call("get_appliance_groups", AlexaAPI.get_appliance_groups, self.login)
         if raw is None:
             raise AlexaError("get_appliance_groups returned nothing")
@@ -179,12 +187,14 @@ class AlexaClient:
     async def update_room_group(self, group_id: str, changes: dict) -> bool:
         from alexapy import AlexaAPI
 
+        await self._ready()
         return bool(await self._call("update_appliance_group", AlexaAPI._update_appliance_group,
                                      self.login, group_id, changes))
 
     async def create_music_group(self, name: str, members: list[dict], space_id: str) -> dict | None:
         from alexapy import AlexaAPI
 
+        await self._ready()
         g = await self._call("create_multiroom_music_group", AlexaAPI.create_multiroom_music_group,
                              self.login, name, members, space_id=space_id)
         if not g:
@@ -195,15 +205,19 @@ class AlexaClient:
     async def delete_music_group(self, group_id: str) -> bool:
         from alexapy import AlexaAPI
 
+        await self._ready()
         return bool(await self._call("delete_multiroom_music_group",
                                      AlexaAPI.delete_multiroom_music_group, self.login, group_id))
 
     async def text_command(self, device: dict, text: str) -> None:
+        await self._ready()
         await self._call("run_custom", self._api(device).run_custom, text, queue_delay=0)
 
     async def stop(self, device: dict) -> None:
+        await self._ready()
         await self._call("stop", self._api(device).stop, queue_delay=0)
 
     async def set_volume(self, device: dict, level: int) -> None:
+        await self._ready()
         await self._call("set_volume", self._api(device).set_volume, max(0, min(100, level)) / 100,
                          queue_delay=0)
