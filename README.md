@@ -54,7 +54,7 @@ tests_ha/              its tests, run inside Home Assistant's test harness
 python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
 cp .env.example .env    # fill in the Amazon account, trigger and skill id
 .venv/bin/python -m openhouse          # http://<host>:8790/
-.venv/bin/pytest                       # 52 tests, needs ffmpeg
+.venv/bin/pytest                       # app tests, need ffmpeg (tests_ha/ needs pytest-homeassistant-custom-component)
 ```
 
 On LXC 447 `deploy/install.sh` installs or updates it (pull, pip, systemd, health check). It runs from `/opt/openhouse/app` with the spike's venv and `deploy/openhouse.service`.
@@ -120,6 +120,14 @@ Those values are stored in the DB and override `.env`.
   PlaybackStarted comes from the group player, as in the spike logs. To be confirmed.
 - A single-Echo zone launches on that Echo directly. If that Echo's own room group has "Choose speakers"
   set to Always, Alexa will send it there instead.
-- Spotify and AirPlay code is written but untested. There's no librespot on the LXC yet, and AirPlay
-  needs mDNS (avahi) on the host network.
+- Spotify Connect (librespot) and AirPlay run one receiver per saved zone and need mDNS (avahi) on the
+  host network.
+  - A zone starts when audio arrives from the phone. About 3 s of silence counts as a pause, and the
+    zone stops 30 s after that.
+  - The phone's volume slider sets the Echo volume, and the phone's track info and cover show in the UI.
+  - AirPlay 1 has been tested with an iPhone. AirPlay 2 (`deploy/build-airplay2.sh`, then
+    `AIRPLAY_VERSION=auto`) lets iOS pick several zones at once, but hasn't been tested with a phone yet.
+  - Spotify hasn't been tested with a real phone yet.
+- Restarts resume whatever was playing (library: same queue and track), but only within 10 minutes of
+  the stop.
 - Crossfade (Settings, 0–10 s) applies to library tracks; consecutive tracks of one album stay gapless.

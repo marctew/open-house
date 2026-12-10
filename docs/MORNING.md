@@ -1,15 +1,72 @@
-# Morning checklist: first live run of v1
+# Morning checklist
 
-**Already done (9 Dec, late):**
-- v1 installed and running, with the library indexed.
-- Tunnel switched to :8790, with album-art paths added.
-- First play and voice launch on the Gaming Room worked.
-- Spike retired.
-- Home Assistant over MQTT is live: the broker user `openhouse` exists, and per-zone entities appear when you save zones.
-- ControlRoom check "Open House" added.
-- librespot and shairport-sync installed and enabled: each saved zone becomes "Open House – <zone>" in Spotify and AirPlay.
+## Overnight 10 Dec: what changed
 
-**Start at step 2.**
+**First, the MQTT outage (my fault).**
+- I chowned `/etc/mosquitto/passwd` to root on your ask. The midnight log-rotate reload couldn't read it, so the
+  broker refused every client from 00:00.
+- I put the owner back (`mosquitto:mosquitto`, 600) at about 00:05, and most clients reconnected.
+- **Home Assistant's MQTT needed a manual reload.** Its client gives up after one refused login. Check
+  Settings → Devices & services → MQTT is connected.
+- **Frigate and claude-ops** may need a restart too.
+
+**AirPlay, from your phone tests last night:**
+- **Fixed:** the zone never started. shairport's "play started" hook doesn't fire with iPhones, so the
+  zone now starts as soon as audio arrives and treats about 3 s of silence as a pause.
+- **Fixed:** the launch window expired while the start command was still running, so the Echo got a
+  different stream.
+- **Fixed:** near-silent audio. shairport was applying the phone's volume slider to the audio.
+- **Fixed:** a launch could hang for a minute on a throttled Amazon call. Every Amazon call now gives
+  up after 15 s.
+- **New:** now-playing from the phone (title, artist, album, cover) shows in the UI.
+
+**New tonight:**
+- **AirPlay 2.**
+  - Built nqptp 1.2.9 and shairport-sync 5.8.1 into `/opt/shairport-ap2`, using `deploy/build-airplay2.sh`.
+  - Each saved zone is now an AirPlay 2 speaker, so an iPhone can **tick several zones at once**, the
+    same as HomePods.
+  - Settings → Playback → AirPlay switches between Automatic, 1 and 2. AirPlay 1 is still installed.
+  - Output is pinned to 44.1 kHz/16-bit. Version 5 defaults to 48 kHz/32-bit, which would have been noise.
+  - **Untested with a phone.**
+- **Phone volume.**
+  - Moving the AirPlay or Spotify slider sets the zone's Echo volume.
+  - It waits for the slider to settle and spaces out the calls to Amazon.
+  - It's ignored until the Echo is actually playing, so a stale 100% from the phone can't blast out.
+- **Resume after restart.**
+  - Deploys and crashes no longer kill playback. Zones that were playing come back by themselves, and
+    the library carries on with the same queue and track.
+  - This only happens within 10 minutes of the stop, so a reboot hours later won't start music.
+  - Restarts are now instant (about 150 ms, down from 3 s or more).
+- **Home Assistant integration (HACS).**
+  - `custom_components/open_house` gives one `media_player` per saved zone, with art, volume, skip,
+    radio and Library sources, a media browser and `play_media`.
+  - Install: HACS → Custom repositories → `https://github.com/marctew/open-house`, category
+    Integration. Then add "Open House" with `http://192.168.4.103:8790`.
+  - Details: `docs/home-assistant.md`. There are 84 tests against a real HA core, but it hasn't been
+    installed on your HA yet.
+  - The MQTT entities stay as they are.
+- **Amazon health:** `/api/status` → `alexa.amazon` counts slow calls, timeouts and throttling per hour.
+- **Smaller:**
+  - `{type: library, resume: true}` carries on with the zone's last library queue.
+  - The track title updates straight away on skip.
+  - `/api/v1/meta` has an `instance_id`.
+
+**Checked tonight on the Gaming Room Echo at 1% volume (you allowed quiet tests):**
+- 6 Music launched in 4 s and the stream measured as real audio.
+- Restarted mid-play: radio came back in 4 s, and an album came back on the same track in 18 s.
+- The smoke script passed (see step 3).
+- The Gaming Room Echo is left at **1%**, so turn it up before you listen.
+
+**Your tests today:**
+1. **AirPlay 2.**
+   - On the iPhone, open Control Centre → AirPlay. Each zone should appear as a speaker.
+   - Tick two zones: both should play.
+   - Move the slider: the Echo volume should follow.
+   - If it's flaky, set Settings → Playback → AirPlay to "AirPlay 1" and tell me.
+2. **Spotify.** Pick "Open House – <zone>" in the Spotify app. Check the zone starts, the title and art
+   show, and the slider changes the Echo volume.
+3. **HA integration.** Install it via HACS, then check the media player card.
+4. Then carry on from **step 2** below. Zones, then the Phase 0 tests.
 
 ## 0. Get the code onto the LXC ✅ done (9 Dec, late)
 
