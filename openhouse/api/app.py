@@ -71,6 +71,7 @@ EDITABLE = {
     "trigger_phrase": None,
     "trigger_device": None,
     "airplay_version": ("auto", "1", "2"),
+    "pause_stop_mins": ("0", "5", "15", "30", "60", "120"),
 }
 
 

@@ -71,6 +71,7 @@ class Settings:
     shairport_bin: str = "shairport-sync"
     shairport2_bin: str = "/opt/shairport-ap2/bin/shairport-sync"   # built --with-airplay-2 (needs nqptp)
     airplay_version: str = "auto"      # auto (2 if shairport2_bin exists), 1 or 2
+    pause_stop_mins: str = "15"        # stop a zone left paused this long; 0 = never
     spotify_enabled: bool = False
     airplay_enabled: bool = False
     spotify_bitrate: int = 320
@@ -135,6 +136,7 @@ def load(env_file: str | os.PathLike | None = None) -> Settings:
         shairport_bin=e("SHAIRPORT_BIN", "shairport-sync"),
         shairport2_bin=e("SHAIRPORT2_BIN", "/opt/shairport-ap2/bin/shairport-sync"),
         airplay_version=e("AIRPLAY_VERSION", "auto"),
+        pause_stop_mins=e("PAUSE_STOP_MINS", "15"),
         spotify_enabled=_bool(e("SPOTIFY_ENABLED"), False),
         airplay_enabled=_bool(e("AIRPLAY_ENABLED"), False),
         spotify_bitrate=int(e("SPOTIFY_BITRATE", "320")),

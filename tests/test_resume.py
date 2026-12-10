@@ -71,8 +71,7 @@ def test_resume_twice_and_newer_play_beats_snapshot(settings, db, events, music)
 
 
 def test_long_pause_stops_and_play_carries_on(settings, db, events, music, monkeypatch):
-    from openhouse import player as player_mod
-    monkeypatch.setattr(player_mod, "PAUSE_STOP_SECS", 0.05)
+    settings.pause_stop_mins = "0.001"             # 0.06 s
     Indexer(db, music).scan()
     z = db.upsert_zone("Kitchen", ["S1"])
     album = db.one("SELECT id FROM albums WHERE title='Weight Of The Feather'")["id"]
@@ -112,5 +111,29 @@ def test_long_pause_stops_and_play_carries_on(settings, db, events, music, monke
         assert p.by_zone.get(z["id"]) is s2
         for s in list(p.sessions.values()):
             await s.close()
+
+    asyncio.run(run())
+
+
+def test_pause_stop_never(settings, db, events):
+    z = db.upsert_zone("Kitchen", ["S1"])
+    settings.pause_stop_mins = "0"
+
+    class Bridge:
+        async def stop_zone(self, zone):
+            pass
+
+        def zone_ready_in(self, serial):
+            return 0
+
+    async def run():
+        p = Player(settings, db, events, bridge=Bridge())
+        sess = SimpleNamespace(zone=z, state="playing", source=None, timers={},
+                               info=dict,
+                               set_timer=lambda *a: (_ for _ in ()).throw(AssertionError("timer set")))
+        p.by_zone[z["id"]] = sess
+        p._emit = lambda s: None
+        await p.pause(z["id"])
+        assert sess.state == "paused"
 
     asyncio.run(run())

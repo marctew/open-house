@@ -29,7 +29,6 @@ RESUME_MAX_AGE = 600          # only resume after a restart (deploy, crash), not
 CAST_VOLUME_SETTLE = 1.0      # the phone slider must be still this long before we send it
 CAST_VOLUME_MIN_GAP = 1.5     # between Alexa volume calls from a phone
 CAST_GRACE_SECS = 30          # Spotify/AirPlay: stop this long after the cast stops
-PAUSE_STOP_SECS = 15 * 60     # a zone left paused this long is stopped (play picks up where it was)
 
 ACTIVE_STATES = ("launching", "playing", "idle")
 
@@ -391,20 +390,26 @@ class Player:
             await self.bridge.stop_zone(self.zone(zone_id))
         except AlexaError as e:
             self.events.error("pause", str(e))
-        sess.set_timer("pause_stop", self._pause_stop(sess, zone_id))
+        try:
+            after = float(self.s.pause_stop_mins) * 60
+        except (TypeError, ValueError):
+            after = 0
+        if after > 0:
+            sess.set_timer("pause_stop", self._pause_stop(sess, zone_id, after))
         self._emit(sess)
         return self.zone_state(zone_id)
 
-    async def _pause_stop(self, sess, zone_id: int) -> None:
-        """Paused for a long time: stop properly, remembering the place so play carries on from it."""
-        await asyncio.sleep(PAUSE_STOP_SECS)
+    async def _pause_stop(self, sess, zone_id: int, after: float) -> None:
+        """Paused for a long time (Settings → Stop when paused): stop properly, remembering the place
+        so play carries on from it."""
+        await asyncio.sleep(after)
         if sess.state != "paused" or self.by_zone.get(zone_id) is not sess:
             return
         sess.timers.pop("pause_stop", None)      # stop() closes the session's timers: not this one
         spec = self.snapshot(sess)
         if spec:
             self.db.set_setting(f"last_source:{zone_id}", spec)
-        log.info("zone %s paused for %ss: stopping", zone_id, PAUSE_STOP_SECS)
+        log.info("zone %s paused for %.0fs: stopping", zone_id, after)
         await self.stop(zone_id)
 
     async def resume(self, zone_id: int) -> dict:

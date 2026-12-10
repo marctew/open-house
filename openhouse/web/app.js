@@ -1034,6 +1034,8 @@ function renderPrefs(force = false) {
       ${sel('crossfade_secs', opts.crossfade_secs || [st.crossfade_secs || '0'], { 0: 'Off', 2: '2 s', 4: '4 s', 6: '6 s', 8: '8 s', 10: '10 s' })}
       <label for="set-airplay_version">AirPlay<small>AirPlay 2 lets an iPhone pick several zones at once. Now running: AirPlay ${esc(st.airplay_active || '1')}</small></label>
       ${sel('airplay_version', opts.airplay_version || [st.airplay_version || 'auto'], { auto: 'Automatic', 1: 'AirPlay 1', 2: 'AirPlay 2' })}
+      <label for="set-pause_stop_mins">Stop when paused<small>A zone left paused this long stops properly. Play carries on from the same track</small></label>
+      ${sel('pause_stop_mins', opts.pause_stop_mins || [st.pause_stop_mins || '15'], { 0: 'Never', 5: 'After 5 min', 15: 'After 15 min', 30: 'After 30 min', 60: 'After 1 hour', 120: 'After 2 hours' })}
       <label for="set-output_format">Stream format</label>
       ${sel('output_format', opts.output_format || [st.output_format], FORMAT_LABELS)}
       <label for="set-default_zone">Default zone<small>Used when Alexa is asked to play without a zone</small></label>
