@@ -42,9 +42,6 @@
     "unknown_source": {
       "message": "\"{source}\" isn't an Open House radio station. Spotify and AirPlay start from your phone."
     },
-    "no_library": {
-      "message": "There's no library queue to go back to yet. Play an album, artist or playlist first."
-    },
     "bad_media_id": {
       "message": "Open House can't play \"{media_id}\". Use radio:<id>, album:<id>, artist:<id>, playlist:<id>, track:<id> or an http(s) stream URL."
     }

@@ -314,7 +314,10 @@ class LibrarySource(Source):
         await self._close_decoders()
 
     def now_playing(self) -> dict:
-        t = self.dec_track or self.queue.current()
+        # After a skip/jump the queue has moved but the decoder switches on the next read: report the
+        # track that's about to play, not the one being torn down.
+        stale = self.queue.version != self.cur_version
+        t = (self.queue.current() if stale else None) or self.dec_track or self.queue.current()
         if not t:
             return {"title": None, "artist": None, "album": None, "art": None}
         return {"title": t.get("title"), "artist": t.get("artist"), "album": t.get("album"),

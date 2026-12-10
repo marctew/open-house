@@ -23,6 +23,7 @@ from homeassistant.util import dt as dt_util
 
 from . import OpenHouseConfigEntry
 from .api import (
+    LIBRARY_RESUME_SPEC,
     LIBRARY_SOURCE,
     OpenHouseAuthError,
     OpenHouseClient,
@@ -109,9 +110,6 @@ class OpenHouseZonePlayer(CoordinatorEntity[OpenHouseCoordinator], MediaPlayerEn
             sw_version=coordinator.version,
             configuration_url=coordinator.client.base_url,
         )
-        # remembered so "Library (last played)" can bring the library back after radio
-        self._last_library_spec: dict[str, Any] | None = None
-        self._last_source_type: str | None = None
         self._apply(self._view)
 
     # ------------------------------------------------------------------ state
@@ -162,11 +160,6 @@ class OpenHouseZonePlayer(CoordinatorEntity[OpenHouseCoordinator], MediaPlayerEn
             "open_house_state": view.raw_state,
             "error": view.error,
         }
-        if view.source_type:
-            self._last_source_type = view.source_type
-        if view.source_type == "library" and np.album_id is not None and (
-                self._last_library_spec is None or set(self._last_library_spec) <= {"type", "album_id"}):
-            self._last_library_spec = {"type": "library", "album_id": np.album_id}
 
     # ------------------------------------------------------------------ commands
     async def _call(self, action: Callable[[], Awaitable[Any]]) -> None:
@@ -223,17 +216,12 @@ class OpenHouseZonePlayer(CoordinatorEntity[OpenHouseCoordinator], MediaPlayerEn
     async def _play_library(self) -> None:
         view = self._view
         if view.source_type == "library":
+            # same queue, same place: un-pause (or restart after it ran out) rather than rebuild it
             if view.raw_state in ("paused", "failed", "idle"):
                 await self.async_media_play()
-            return                                   # already playing the library
-        if view.raw_state == "stopped" and self._last_source_type == "library":
-            # the server's "last source" for this zone is the library queue: resume it as it was
-            await self.async_media_play()
             return
-        if self._last_library_spec is None:
-            raise ServiceValidationError(translation_domain=DOMAIN, translation_key="no_library")
-        spec = dict(self._last_library_spec)
-        await self._call(lambda: self._client.play(self.zone_id, spec))
+        # the server carries on with the zone's last library queue, or says there's nothing to resume
+        await self._call(lambda: self._client.play(self.zone_id, LIBRARY_RESUME_SPEC))
 
     async def async_play_media(self, media_type: MediaType | str, media_id: str,
                                enqueue: MediaPlayerEnqueue | None = None, **kwargs: Any) -> None:
@@ -247,8 +235,6 @@ class OpenHouseZonePlayer(CoordinatorEntity[OpenHouseCoordinator], MediaPlayerEn
                 spec["mode"] = "add"
             elif enqueue == MediaPlayerEnqueue.NEXT:
                 spec["mode"] = "next"
-            else:
-                self._last_library_spec = dict(spec)
         await self._call(lambda: self._client.play(self.zone_id, spec))
 
     # ------------------------------------------------------------------ browsing

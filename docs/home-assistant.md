@@ -54,10 +54,10 @@ https dashboard), track length and position for library tracks, volume (0–100 
 The source list is **Library (last played)** followed by every radio station, by name. Spotify and AirPlay
 appear as the current source while a phone is casting, but you can't select them: they start from the phone.
 
-"Library (last played)" resumes the zone's library queue if it's paused, or if the zone was stopped while
-playing the library. Otherwise it replays the last library item started on that zone from Home Assistant,
-or failing that the album last seen playing there (from its first track). Straight after a Home Assistant
-restart with the zone on radio it has nothing to go back to yet and says so.
+"Library (last played)" carries on with the zone's last library queue, which Open House keeps on the server
+(it survives restarts of Home Assistant). If the zone is already on the library it un-pauses it, or does
+nothing if it's playing. If nothing from the library has played on that zone, Open House says there's nothing
+to resume. The source list updates as soon as a station is added, renamed or deleted in Open House.
 
 ### play_media
 

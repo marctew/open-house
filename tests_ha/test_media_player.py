@@ -244,32 +244,42 @@ async def test_select_unknown_source(hass: HomeAssistant, loaded: MockConfigEntr
 
 
 async def test_select_library(hass: HomeAssistant, loaded: MockConfigEntry, fake: FakeOpenHouse) -> None:
-    # Kitchen is on radio and HA hasn't seen a library queue yet: nothing to go back to
-    with pytest.raises(ServiceValidationError):
+    # nothing from the library has played on Kitchen: the server says so, and so do we
+    with pytest.raises(HomeAssistantError, match="nothing to resume on this zone"):
         await call(hass, SERVICE_SELECT_SOURCE, **{ATTR_INPUT_SOURCE: LIBRARY_SOURCE})
+    assert fake.calls[-1] == ("play", "1", {"type": "library", "resume": True})
 
-    # once an album has played here, Library brings it back after radio
+    # after radio, Library asks the server to carry on with the last library queue
     await call(hass, SERVICE_PLAY_MEDIA, **{ATTR_MEDIA_CONTENT_TYPE: "album", ATTR_MEDIA_CONTENT_ID: "album:12"})
     await call(hass, SERVICE_SELECT_SOURCE, **{ATTR_INPUT_SOURCE: "BBC Radio 6 Music"})
     await call(hass, SERVICE_SELECT_SOURCE, **{ATTR_INPUT_SOURCE: LIBRARY_SOURCE})
-    assert fake.calls[-1] == ("play", "1", {"type": "library", "album_id": 12})
-
-    # paused on the library: Library resumes it
-    await call(hass, SERVICE_MEDIA_PAUSE)
-    await call(hass, SERVICE_SELECT_SOURCE, **{ATTR_INPUT_SOURCE: LIBRARY_SOURCE})
-    assert fake.calls[-1][:2] == ("resume", "1")
+    assert fake.calls[-1] == ("play", "1", {"type": "library", "resume": True})
+    assert hass.states.get(KITCHEN).attributes[ATTR_INPUT_SOURCE] == LIBRARY_SOURCE
 
 
-async def test_select_library_after_stop_resumes(hass: HomeAssistant, entry: MockConfigEntry,
-                                                 fake: FakeOpenHouse) -> None:
-    """Stopped after the library: the server's last source is that queue, so resume it as it was."""
+async def test_select_library_when_on_library(hass: HomeAssistant, entry: MockConfigEntry,
+                                              fake: FakeOpenHouse) -> None:
+    """Already on the library: paused resumes in place, playing does nothing."""
     fake.zones[1] = zone(1, "Kitchen", state="playing", source=library_source())
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
-    await call(hass, SERVICE_MEDIA_STOP)
+    await call(hass, SERVICE_SELECT_SOURCE, **{ATTR_INPUT_SOURCE: LIBRARY_SOURCE})
+    assert fake.calls == []
+    await call(hass, SERVICE_MEDIA_PAUSE)
     await call(hass, SERVICE_SELECT_SOURCE, **{ATTR_INPUT_SOURCE: LIBRARY_SOURCE})
     assert fake.calls[-1][:2] == ("resume", "1")
     await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_stations_event_refreshes_sources(hass: HomeAssistant, loaded: MockConfigEntry,
+                                                fake: FakeOpenHouse) -> None:
+    await connected(hass, fake)
+    fake.stations.append({"id": 3, "name": "Jazz FM", "url": "http://s/j", "logo": None, "codec": None,
+                          "sort": 3})
+    fake.push("stations", {"type": "stations", "ts": 0})
+    await wait_for(hass, lambda: "Jazz FM" in hass.states.get(KITCHEN).attributes[ATTR_INPUT_SOURCE_LIST])
+    await call(hass, SERVICE_SELECT_SOURCE, **{ATTR_INPUT_SOURCE: "Jazz FM"})
+    assert fake.calls[-1] == ("play", "1", {"type": "radio", "station_id": 3})
 
 
 @pytest.mark.parametrize(("media_id", "spec"), [

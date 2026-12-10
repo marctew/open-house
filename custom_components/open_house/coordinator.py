@@ -93,8 +93,8 @@ class OpenHouseCoordinator(DataUpdateCoordinator[OpenHouseData]):
     def handle_event(self, ev: ServerEvent) -> None:
         if ev.event == "zone_state":
             self.apply_zone_state(ev.data)
-        elif ev.event == "zones":
-            # a zone was added, renamed, deleted or saved/unsaved
+        elif ev.event in ("zones", "stations"):
+            # a zone was added, renamed, deleted or saved/unsaved; or a radio station changed (source list)
             self.hass.async_create_task(self.async_request_refresh())
         elif ev.event == "app_error":
             _LOGGER.debug("Open House reported %s: %s", ev.data.get("where"), ev.data.get("message"))

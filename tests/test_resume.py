@@ -47,3 +47,24 @@ def test_snapshot_save_and_resume(settings, db, events, music):
         assert played == []
 
     asyncio.run(run())
+
+
+def test_resume_twice_and_newer_play_beats_snapshot(settings, db, events, music):
+    Indexer(db, music).scan()
+    z = db.upsert_zone("Kitchen", ["S1"])
+    albums = [r["id"] for r in db.all("SELECT id FROM albums ORDER BY id")] if hasattr(db, "all") else \
+        [r["id"] for r in db.conn.execute("SELECT id FROM albums ORDER BY id")]
+    a, b = albums[0], albums[1]
+
+    async def run():
+        p = Player(settings, db, events, bridge=None)
+        p._start_launch = lambda sess: None                 # no Alexa here
+        db.set_setting(f"queue:{z['id']}", {"type": "library", "album_id": a})   # left by a restart
+        await p.play(z["id"], {"type": "library", "album_id": b})                # newer play
+        for _ in range(2):                                                       # resume, twice
+            await p.play(z["id"], {"type": "library", "resume": True})
+            assert db.get_setting(f"last_library:{z['id']}")["album_id"] == b
+        for s in list(p.sessions.values()):
+            await s.close()
+
+    asyncio.run(run())

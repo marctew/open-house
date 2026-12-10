@@ -89,6 +89,7 @@ async def test_skip_cuts_quickly(db, music):
     await hub.set_source(src)
     await asyncio.sleep(0.3)
     await src.next()
+    assert src.now_playing()["title"] == "Hollow"     # straight away, not once the decoder switches
     hub.flush()
     await asyncio.sleep(0.5)
     assert changes[:2] == ["Weight Of The Feather", "Hollow"]

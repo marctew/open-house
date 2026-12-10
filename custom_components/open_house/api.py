@@ -18,6 +18,8 @@ _LOGGER = logging.getLogger(__name__)
 
 DEFAULT_URL = "http://192.168.4.103:8790"
 LIBRARY_SOURCE = "Library (last played)"   # same wording as the MQTT select
+# POST /api/zones/{id}/play body that carries on with the zone's last library queue
+LIBRARY_RESUME_SPEC: Mapping[str, Any] = {"type": "library", "resume": True}
 REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=15)
 # The server sends a ": ping" comment every 15 s, so a silent socket for this long is a dead one.
 SSE_TIMEOUT = aiohttp.ClientTimeout(total=None, connect=10, sock_read=45)

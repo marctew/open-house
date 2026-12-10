@@ -187,7 +187,12 @@ def create_app(settings=None, client=None, verifier=None, start_background: bool
     @app.get("/api/v1/meta")
     async def v1_meta():
         from .. import __version__
-        return {"app": "openhouse", "version": __version__}
+        iid = ctx.db.get_setting("instance_id")
+        if not iid:
+            import uuid
+            iid = uuid.uuid4().hex
+            ctx.db.set_setting("instance_id", iid)
+        return {"app": "openhouse", "version": __version__, "instance_id": iid}
 
     @app.get("/api/v1/status")
     async def v1_status():
@@ -564,6 +569,7 @@ def create_app(settings=None, client=None, verifier=None, start_background: bool
         cur = ctx.db.exec("INSERT INTO stations(name, url, logo, codec, sort) VALUES (?,?,?,?,?) "
                           "ON CONFLICT(name) DO UPDATE SET url=excluded.url, logo=excluded.logo RETURNING id",
                           (body["name"], body["url"], body.get("logo"), body.get("codec"), body.get("sort", 100)))
+        ctx.events.publish("stations")
         return {"id": cur.fetchone()[0]}
 
     @app.patch("/api/radio/{sid}")
@@ -577,11 +583,13 @@ def create_app(settings=None, client=None, verifier=None, start_background: bool
                         (new["name"], new["url"], new["logo"], new["codec"], new["sort"], sid))
         except Exception:
             err(ValueError("a station with that name exists"), 409)
+        ctx.events.publish("stations")
         return ctx.db.one("SELECT * FROM stations WHERE id=?", (sid,))
 
     @app.delete("/api/radio/{sid}")
     async def radio_delete(sid: int):
         ctx.db.exec("DELETE FROM stations WHERE id=?", (sid,))
+        ctx.events.publish("stations")
         return {"deleted": sid}
 
     # ------------------------------------------------------------------ hooks (librespot/shairport)

@@ -54,6 +54,7 @@ class FakeOpenHouse:
         self.fail_next: dict[str, int] = {}    # path -> HTTP status for the next request
         self.subscribers: list[asyncio.Queue] = []
         self.sse_connects = 0
+        self.last_library: dict[int, dict[str, Any]] = {}   # zone -> last library spec (for resume)
 
     # ---- helpers for tests
     def state_of(self, zone_id: int) -> dict[str, Any]:
@@ -156,7 +157,15 @@ class FakeOpenHouse:
         elif action == "stop":
             z["state"], z["session"] = "stopped", None
         elif action == "play":
-            src = radio_source(body.get("station_id") or 0) if body.get("type") == "radio" else library_source()
+            if body.get("type") == "library" and body.get("resume"):
+                if zid not in self.last_library:
+                    return web.json_response({"detail": "nothing to resume on this zone"}, status=400)
+                body = self.last_library[zid]
+            if body.get("type") == "library":
+                self.last_library[zid] = body
+                src = library_source(album_id=body.get("album_id") or 12)
+            else:
+                src = radio_source(body.get("station_id") or 0)
             self.zones[zid] = zone(zid, z["name"], state="launching", volume=z["volume"], source=src)
         return web.json_response(self.state_of(zid))
 

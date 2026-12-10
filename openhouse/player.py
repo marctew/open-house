@@ -147,12 +147,7 @@ class Player:
     async def _build_source(self, spec: dict, zone: dict | None):
         t = spec.get("type")
         if t == "library" and spec.get("resume"):
-            # "carry on with the library": this zone's last library queue (or last library play)
-            saved = zone and (self.db.get_setting(f"queue:{zone['id']}") or
-                              self.db.get_setting(f"last_library:{zone['id']}"))
-            if not saved:
-                raise PlayError("nothing to resume on this zone")
-            spec = {**saved, **{k: v for k, v in spec.items() if k not in ("resume", "type")}}
+            spec = self._expand_resume(spec, zone)
         if t == "library":
             items = store.resolve_tracks(self.db, spec)
             if not items:
@@ -187,6 +182,14 @@ class Player:
         src = sess.source
         if isinstance(src, LibrarySource):
             src.on_track_change = lambda tr: self._emit(sess)
+
+    def _expand_resume(self, spec: dict, zone: dict | None) -> dict:
+        """{type: library, resume: true} -> the zone's last library queue (from a restart) or last library play."""
+        saved = zone and (self.db.get_setting(f"queue:{zone['id']}") or
+                          self.db.get_setting(f"last_library:{zone['id']}"))
+        if not saved or saved.get("resume"):
+            raise PlayError("nothing to resume on this zone")
+        return {**saved, **{k: v for k, v in spec.items() if k not in ("resume", "type")}}
 
     # ================================================================= snapshots / resume after restart
     def snapshot(self, sess) -> dict | None:
@@ -248,11 +251,14 @@ class Player:
             self._emit(sess)
             return self.zone_state(zone_id)
 
+        if spec.get("type") == "library" and spec.get("resume"):
+            spec = {**self._expand_resume(spec, zone), "type": "library"}   # save what it resolved to
         source = await self._build_source(spec, zone)
         saved = {k: v for k, v in spec.items() if k != "mode"}
         self.db.set_setting(f"last_source:{zone_id}", saved)
         if spec.get("type") == "library":
             self.db.set_setting(f"last_library:{zone_id}", saved)   # HA "Library (last played)"
+            self.db.set_setting(f"queue:{zone_id}", None)           # a newer play beats the restart snapshot
         if sess and sess.state in ("launching", "playing", "idle"):
             await self._set_source(sess, source)
             sess.state = "playing" if sess.state == "idle" else sess.state
