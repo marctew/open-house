@@ -77,6 +77,20 @@ EDITABLE = {
 class Ctx:
     """Everything the routes need, built once."""
 
+    def begin_shutdown(self) -> None:
+        """First thing on SIGTERM, before uvicorn waits for connections: remember what was playing,
+        then end every stream and SSE connection so the shutdown doesn't hang on them."""
+        if self.closing:
+            return
+        self.closing = True
+        try:
+            self.player.save_resume()
+        except Exception:
+            log.exception("save resume state")
+        for sess in list(self.player.sessions.values()):
+            sess.encoder.end_listeners()
+        self.events.close_all()
+
     def __init__(self, settings, client=None, verifier=None) -> None:
         self.s = settings
         self.db = DB(settings.db_path)
@@ -91,6 +105,7 @@ class Ctx:
         self.mqtt = None
         self.tasks: list[asyncio.Task] = []
         self.started = time.time()
+        self.closing = False
         for k, v in (self.db.get_setting("overrides") or {}).items():   # settings changed in the UI
             if k in EDITABLE:
                 setattr(settings, k, float(v) if k == "crossfade_secs" else v)
@@ -105,7 +120,10 @@ def create_app(settings=None, client=None, verifier=None, start_background: bool
         ctx.events.bind(asyncio.get_running_loop())
         if start_background:
             if settings.alexa_enabled:
-                ctx.tasks.append(asyncio.create_task(ctx.bridge.start(), name="bridge-start"))
+                async def start_alexa():
+                    await ctx.bridge.start()
+                    await ctx.player.resume_after_restart()
+                ctx.tasks.append(asyncio.create_task(start_alexa(), name="bridge-start"))
             ctx.tasks.append(asyncio.create_task(_library_loop(ctx), name="library-loop"))
             await ctx.receivers.sync(ctx.db.zones(saved_only=True))
             if settings.mqtt_host:
@@ -114,6 +132,7 @@ def create_app(settings=None, client=None, verifier=None, start_background: bool
                 ctx.tasks.append(asyncio.create_task(ctx.mqtt.run(), name="mqtt"))
         log.info("open house up on :%s, public %s", settings.port, settings.public_base_url)
         yield
+        ctx.begin_shutdown()       # no-op when the signal hook already ran it
         for t in ctx.tasks:
             t.cancel()
         await ctx.player.close()
@@ -589,6 +608,8 @@ def create_app(settings=None, client=None, verifier=None, start_background: bool
                         break
                     try:
                         ev = await asyncio.wait_for(q.get(), 15)
+                        if ev["type"] == "_close":
+                            break
                         name = "app_error" if ev["type"] == "error" else ev["type"]   # 'error' clashes with EventSource's own
                         yield f"event: {name}\ndata: {json.dumps(ev, default=str)}\n\n"
                     except asyncio.TimeoutError:

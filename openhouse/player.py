@@ -25,6 +25,7 @@ log = logging.getLogger("openhouse.player")
 IDLE_STOP_SECS = 120          # queue ran out: stop the zone after this long
 RELAUNCH_MAX = 3              # watchdog: max relaunches ...
 RELAUNCH_WINDOW = 300         # ... per 5 minutes
+RESUME_MAX_AGE = 600          # only resume after a restart (deploy, crash), not a reboot hours later
 CAST_VOLUME_DEBOUNCE = 0.6    # wait for the slider to settle
 CAST_VOLUME_MIN_GAP = 1.5     # between Alexa volume calls from a phone
 CAST_GRACE_SECS = 30          # Spotify/AirPlay: stop this long after the cast stops
@@ -145,6 +146,13 @@ class Player:
 
     async def _build_source(self, spec: dict, zone: dict | None):
         t = spec.get("type")
+        if t == "library" and spec.get("resume"):
+            # "carry on with the library": this zone's last library queue (or last library play)
+            saved = zone and (self.db.get_setting(f"queue:{zone['id']}") or
+                              self.db.get_setting(f"last_library:{zone['id']}"))
+            if not saved:
+                raise PlayError("nothing to resume on this zone")
+            spec = {**saved, **{k: v for k, v in spec.items() if k not in ("resume", "type")}}
         if t == "library":
             items = store.resolve_tracks(self.db, spec)
             if not items:
@@ -179,6 +187,49 @@ class Player:
         src = sess.source
         if isinstance(src, LibrarySource):
             src.on_track_change = lambda tr: self._emit(sess)
+
+    # ================================================================= snapshots / resume after restart
+    def snapshot(self, sess) -> dict | None:
+        """A play spec that recreates what this session is playing (library: same queue, same track)."""
+        src = sess.source
+        if isinstance(src, LibrarySource):
+            items = src.queue.as_list()
+            if not items:
+                return None
+            cur = next((n for n, it in enumerate(items) if it.get("current")), 0)
+            return {"type": "library", "track_ids": [it["id"] for it in items], "start": cur,
+                    "repeat": src.queue.repeat}
+        if sess.zone and getattr(src, "kind", None) == "radio":
+            return self.db.get_setting(f"last_source:{sess.zone['id']}")
+        return None          # Spotify/AirPlay: the phone reconnects and restarts the zone itself
+
+    def save_resume(self) -> None:
+        """Called as the service stops: remember which zones were playing what."""
+        zones = []
+        for sess in list(self.by_zone.values()):
+            if sess.zone and sess.state in ("playing", "launching", "idle"):
+                spec = self.snapshot(sess)
+                if spec:
+                    zones.append({"zone_id": sess.zone["id"], "spec": spec})
+                    if spec["type"] == "library":
+                        self.db.set_setting(f"queue:{sess.zone['id']}", spec)
+        self.db.set_setting("resume", {"at": time.time(), "zones": zones})
+        if zones:
+            log.info("will resume %d zone(s) after restart", len(zones))
+
+    async def resume_after_restart(self, max_age: float = RESUME_MAX_AGE) -> None:
+        r = self.db.get_setting("resume") or {}
+        self.db.set_setting("resume", None)
+        if not r.get("zones") or time.time() - r.get("at", 0) > max_age:
+            return
+        for z in r["zones"]:
+            if z["zone_id"] in self.by_zone or not self.db.zone(z["zone_id"]):
+                continue
+            try:
+                log.info("resuming zone %s after restart", z["zone_id"])
+                await self.play(z["zone_id"], z["spec"])
+            except Exception as e:
+                log.warning("resume zone %s failed: %s", z["zone_id"], e)
 
     # ================================================================= play / stop
     async def play(self, zone_id: int, spec: dict) -> dict:

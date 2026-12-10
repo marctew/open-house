@@ -114,7 +114,7 @@ def test_airplay2_conf(settings, tmp_path):
     m = ReceiverManager(settings)
     a = m._argv("airplay", {"id": 4, "name": "Lounge"})
     conf = (tmp_path / "shairport" / "4.conf").read_text()
-    assert a[0] == "/opt/x/shairport-sync" and "airplay_device_id_offset = 4;" in conf
+    assert a[0] == "/opt/x/shairport-sync" and "airplay_device_id_offset = 4;" in conf and "output_rate = 44100" in conf
     settings.airplay_version = "1"
     a = m._argv("airplay", {"id": 4, "name": "Lounge"})
     assert a[0] == settings.shairport_bin and "airplay_device_id_offset" not in (tmp_path / "shairport" / "4.conf").read_text()

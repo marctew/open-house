@@ -48,5 +48,14 @@ class EventBus:
         self._subs.add(q)
         return q
 
+    def close_all(self) -> None:
+        """Shutdown: tell every SSE stream to end, so the server isn't kept waiting on them."""
+        for q in list(self._subs):
+            try:
+                q.put_nowait({"type": "_close"})
+            except asyncio.QueueFull:
+                q.get_nowait()
+                q.put_nowait({"type": "_close"})
+
     def unsubscribe(self, q: asyncio.Queue) -> None:
         self._subs.discard(q)

@@ -164,7 +164,10 @@ def shairport_conf(name: str, port: int, udp_base: int, hook: str, meta_pipe=Non
             f"sessioncontrol = {{ run_this_before_play_begins = {q(hook + ' start')}; "
             f"run_this_after_play_ends = {q(hook + ' stop')}; wait_for_completion = \"no\"; }};\n"
             + (f"metadata = {{ enabled = \"yes\"; include_cover_art = \"yes\"; "
-               f"pipe_name = {q(meta_pipe)}; pipe_timeout = 5000; }};\n" if meta_pipe else ""))
+               f"pipe_name = {q(meta_pipe)}; pipe_timeout = 5000; }};\n" if meta_pipe else "")
+            # shairport 5.x AirPlay 2 defaults stdout to 48k S32; our pipeline is 44.1k S16 stereo
+            + ("stdout = { output_rate = 44100; output_format = \"S16_LE\"; output_channels = 2; };\n"
+               if ap2_offset is not None else ""))
 
 
 class ReceiverManager:

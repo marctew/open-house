@@ -215,6 +215,15 @@ class Encoder:
         self._listeners.add(q)
         return q
 
+    def end_listeners(self) -> None:
+        """Shutdown: end every client's stream now."""
+        for q in list(self._listeners):
+            try:
+                q.put_nowait(b"")
+            except asyncio.QueueFull:
+                q.get_nowait()
+                q.put_nowait(b"")
+
     def unlisten(self, q: asyncio.Queue) -> None:
         self._listeners.discard(q)
 

@@ -70,6 +70,17 @@ class AlexaClient:
         self.last_login_attempt = 0.0
         self.last_error: str | None = None
         self._login_lock = asyncio.Lock()
+        # Amazon call health over the last hour, for the status page / HA
+        self.stats: dict = {"calls": 0, "slow": 0, "timeouts": 0, "throttled": 0, "last_problem": None,
+                            "window_start": time.time()}
+
+    def _stat(self, key: str, what: str | None = None) -> None:
+        st = self.stats
+        if time.time() - st["window_start"] > 3600:
+            st.update(calls=0, slow=0, timeouts=0, throttled=0, window_start=time.time())
+        st[key] += 1
+        if what:
+            st["last_problem"] = {"at": time.time(), "what": what, "kind": key}
 
     # ---- session ---------------------------------------------------------
     async def connect(self) -> None:
@@ -132,12 +143,14 @@ class AlexaClient:
             # alexapy backs off and retries on Amazon throttling, which can hang a call for minutes
             return await asyncio.wait_for(coro_fn(*args, **kw), CALL_TIMEOUT)
         except asyncio.TimeoutError:
+            self._stat("timeouts", what)
             raise AlexaError(f"{what}: no answer from Amazon in {CALL_TIMEOUT:.0f}s") from None
         except AlexapyLoginError as e:
             self.connected = False
             self.last_error = f"{what}: login expired"
             raise AlexaLoginRequired(self.last_error) from e
         except AlexapyTooManyRequestsError as e:
+            self._stat("throttled", what)
             raise AlexaError(f"{what}: rate limited by Amazon") from e
         except AlexaError:
             raise
@@ -145,7 +158,9 @@ class AlexaClient:
             raise AlexaError(f"{what}: {e!r}") from e
         finally:
             took = time.monotonic() - t0
+            self._stat("calls")
             if took > 3:
+                self._stat("slow", what)
                 log.warning("alexa %s took %.1fs", what, took)
 
     async def _ready(self) -> None:

@@ -140,7 +140,8 @@ class AlexaBridge:
                 "trigger": st.trigger and {"serial": st.trigger["serial"], "name": st.trigger["name"]},
                 "trigger_room_group": st.trigger_room_group, "pointed_at": st.pointed_at,
                 "backup_pending": bool(self.db.one("SELECT 1 FROM trigger_backup")),
-                "notes": st.notes}
+                "notes": st.notes,
+                "amazon": getattr(self.client, "stats", None)}
 
     # =================================================================== discovery
     async def refresh(self) -> None:
