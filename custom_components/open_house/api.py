@@ -7,7 +7,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterable, AsyncIterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urljoin, urlsplit
@@ -109,7 +109,7 @@ class ZoneView:
 
     zone_id: int
     name: str
-    state: str                    # playing | buffering | paused | idle | off
+    state: str                    # playing | buffering | paused | idle
     source_type: str | None       # library | radio | spotify | airplay | None
     source: str | None            # what to show as the media_player source
     volume_level: float | None
@@ -120,6 +120,8 @@ class ZoneView:
 
 
 # Session states: new | launching | playing | paused | idle | stopped | failed; "stopped" with no session.
+# A stopped zone is "idle", not "off": HA hides the source list and volume of a player that's off, and a
+# stopped zone is still ready to play (there is nothing to switch on).
 _STATE_MAP = {
     "playing": "playing",
     "launching": "buffering",
@@ -127,7 +129,7 @@ _STATE_MAP = {
     "paused": "paused",
     "idle": "idle",          # the queue ran out; the server stops the zone 2 minutes later
     "failed": "idle",        # can be resumed; the error is shown as an attribute
-    "stopped": "off",
+    "stopped": "idle",
 }
 
 
@@ -192,9 +194,10 @@ class ServerEvent:
     data: dict[str, Any]
 
 
-async def iter_sse(lines: AsyncIterator[bytes]) -> AsyncIterator[ServerEvent]:
+async def iter_sse(lines: AsyncIterable[bytes]) -> AsyncIterator[ServerEvent]:
     """Parse a text/event-stream. Comments (': ping') and retry hints are skipped."""
-    name, data = "message", []
+    name = "message"
+    data: list[str] = []
     async for raw in lines:
         line = raw.decode("utf-8", errors="replace").rstrip("\r\n")
         if not line:

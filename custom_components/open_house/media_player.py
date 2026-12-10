@@ -14,7 +14,8 @@ from homeassistant.components.media_player import (
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -55,7 +56,6 @@ STATES = {
     "buffering": MediaPlayerState.BUFFERING,
     "paused": MediaPlayerState.PAUSED,
     "idle": MediaPlayerState.IDLE,
-    "off": MediaPlayerState.OFF,
 }
 
 

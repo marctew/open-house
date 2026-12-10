@@ -44,6 +44,8 @@ openhouse/
   cli.py               `oh` command line
   web/                 the web UI (plain HTML/CSS/JS)
 tests/                 pytest: fake Alexa that behaves like the spike's findings
+custom_components/open_house/   Home Assistant integration (HACS), see docs/home-assistant.md
+tests_ha/              its tests, run inside Home Assistant's test harness
 ```
 
 ## Run
@@ -78,6 +80,10 @@ oh logs --skill -n 20
 `OH_URL` defaults to `http://127.0.0.1:8790`.
 
 ## Home Assistant
+
+There's a Home Assistant integration (install through HACS) that gives each saved zone a `media_player` with
+the media browser: see [`docs/home-assistant.md`](docs/home-assistant.md). The MQTT entities below still work
+alongside it.
 
 Set `MQTT_HOST` (and the user and password). Each saved zone gets `select.open_house_<zone>_source`,
 `button.…_play/_stop/_next/_previous`, `number.…_volume`, `sensor.…_now_playing` (title, artist, album and

@@ -6,10 +6,9 @@ from unittest.mock import patch
 
 import pytest
 from aiohttp.test_utils import TestServer
-from pytest_homeassistant_custom_component.common import MockConfigEntry
-
 from homeassistant.const import CONF_URL
 from homeassistant.core import HomeAssistant
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.open_house.const import DOMAIN
 
@@ -34,7 +33,8 @@ def fake() -> FakeOpenHouse:
 
 
 @pytest.fixture
-async def server(fake: FakeOpenHouse) -> AsyncGenerator[TestServer]:
+async def server(fake: FakeOpenHouse, socket_enabled: None) -> AsyncGenerator[TestServer]:
+    """The fake server on 127.0.0.1 (the HA test plugin blocks sockets unless asked)."""
     srv = TestServer(fake.app(), host="127.0.0.1")
     await srv.start_server()
     yield srv

@@ -78,18 +78,18 @@ class FakeOpenHouse:
     def app(self) -> web.Application:
         app = web.Application(middlewares=[self._guard])
         r = app.router
-        r.add_get("/api/v1/meta", lambda req: web.json_response({"app": "openhouse", "version": "1.0.0"}))
-        r.add_get("/api/zones", self._zones)
-        r.add_get("/api/radio", lambda req: web.json_response(self.stations))
-        r.add_get("/api/playlists", lambda req: web.json_response(self.playlists))
+        r.add_get("/api/v1/meta", self._json(lambda: {"app": "openhouse", "version": "1.0.0"}))
+        r.add_get("/api/zones", self._json(lambda: list(self.zones.values())))
+        r.add_get("/api/radio", self._json(lambda: self.stations))
+        r.add_get("/api/playlists", self._json(lambda: self.playlists))
         r.add_get("/api/playlists/{pid}", self._playlist)
-        r.add_get("/api/library/stats", lambda req: web.json_response(
-            {"tracks": 30, "albums": self.album_count, "artists": self.artist_count, "scan": None}))
+        r.add_get("/api/library/stats", self._json(lambda: {
+            "tracks": 30, "albums": self.album_count, "artists": self.artist_count, "scan": None}))
         r.add_get("/api/library/artists", self._artists)
         r.add_get("/api/library/artists/{aid}", self._artist)
         r.add_get("/api/library/albums", self._albums)
         r.add_get("/api/library/albums/{aid}", self._album)
-        r.add_get("/art/album/{aid}", lambda req: web.Response(body=b"\x89PNGart", content_type="image/png"))
+        r.add_get("/art/album/{aid}", self._art)
         r.add_post("/api/zones/{zid}/{action}", self._command)
         r.add_get("/api/events", self._events)
         return app
@@ -103,8 +103,14 @@ class FakeOpenHouse:
             return web.json_response({"detail": "forbidden"}, status=403)
         return await handler(request)
 
-    async def _zones(self, request: web.Request) -> web.Response:
-        return web.json_response(list(self.zones.values()))
+    @staticmethod
+    def _json(body):
+        async def handler(request: web.Request) -> web.Response:
+            return web.json_response(body())
+        return handler
+
+    async def _art(self, request: web.Request) -> web.Response:
+        return web.Response(body=b"\x89PNGart", content_type="image/png")
 
     async def _playlist(self, request: web.Request) -> web.Response:
         pid = int(request.match_info["pid"])
