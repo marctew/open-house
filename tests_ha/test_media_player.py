@@ -446,3 +446,28 @@ async def test_existing_entity_ids_are_kept(hass, entry, fake) -> None:
     assert hass.states.get("media_player.kitchen") is not None
     assert hass.states.get("media_player.open_house_kitchen") is None
     assert hass.states.get("media_player.open_house_upstairs") is not None
+
+
+async def test_member_entities_match_echo_players(hass: HomeAssistant, entry: MockConfigEntry, fake) -> None:
+    """Members (Echo serials) are matched to the Echos' own media players by their device's serial."""
+    from homeassistant.helpers import device_registry as dr
+    from homeassistant.helpers import entity_registry as er
+
+    alexa = MockConfigEntry(domain="alexa_devices")
+    alexa.add_to_hass(hass)
+    dev_reg, ent_reg = dr.async_get(hass), er.async_get(hass)
+    # one matched by identifier, one only by serial_number; one Echo isn't in HA at all
+    d1 = dev_reg.async_get_or_create(config_entry_id=alexa.entry_id, identifiers={("alexa_devices", "SER1A")})
+    d2 = dev_reg.async_get_or_create(config_entry_id=alexa.entry_id, identifiers={("alexa_devices", "x2")},
+                                     serial_number="SER1B")
+    ent_reg.async_get_or_create("sensor", "alexa_devices", "SER1A-illuminance", device_id=d1.id)
+    ent_reg.async_get_or_create("media_player", "alexa_devices", "SER1A-media", device_id=d1.id,
+                                suggested_object_id="kitchen_echo")
+    ent_reg.async_get_or_create("media_player", "alexa_devices", "SER1B-media", device_id=d2.id,
+                                suggested_object_id="kitchen_dot")
+
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get(KITCHEN).attributes["member_entities"] == [
+        "media_player.kitchen_echo", "media_player.kitchen_dot"]
+    assert hass.states.get(UPSTAIRS).attributes["member_entities"] == []

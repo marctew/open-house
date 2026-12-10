@@ -161,9 +161,31 @@ class OpenHouseZonePlayer(CoordinatorEntity[OpenHouseCoordinator], MediaPlayerEn
         self._attr_extra_state_attributes = {
             "zone_id": view.zone_id,
             "members": list(view.members),
+            "member_entities": self._member_entities(view.member_serials),
             "open_house_state": view.raw_state,
             "error": view.error,
         }
+
+    def _member_entities(self, serials: tuple[str, ...]) -> list[str]:
+        """The zone's Echos as Home Assistant media players (Alexa Devices or Alexa Media), matched by
+        the serial number on their device. The dashboard shows them under the zone."""
+        if self.hass is None or not serials:
+            return []
+        dev_reg, ent_reg = dr.async_get(self.hass), er.async_get(self.hass)
+        by_serial: dict[str, str] = {}
+        for device in dev_reg.devices.values():
+            keys = {device.serial_number, *(ident[1] for ident in device.identifiers if len(ident) > 1)}
+            for serial in serials:
+                if serial in keys and serial not in by_serial:
+                    players = [e.entity_id for e in er.async_entries_for_device(ent_reg, device.id)
+                               if e.domain == "media_player" and e.platform != DOMAIN]
+                    if players:
+                        by_serial[serial] = sorted(players)[0]
+        return [by_serial[s] for s in serials if s in by_serial]
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self._apply(self._view)          # hass is set now, so the Echo players can be matched
 
     # ------------------------------------------------------------------ commands
     async def _call(self, action: Callable[[], Awaitable[Any]]) -> None:

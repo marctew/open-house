@@ -119,6 +119,10 @@ strategy:
 
 Every time it loads it lays out one column per Open House zone: a heading with a **Stop** button, the media
 card (art, title, play/pause/skip) and a tile with the source list and volume slider, plus a **Web UI** link.
+Under each zone are its Echos (matched to their own HA media players by serial number, from Alexa Devices or
+Alexa Media). While a zone is starting or playing, its Echos turn grey with a lock and can't be tapped, so
+nobody plays something else on one mid-zone. An Echo in two zones is locked when either is playing. The
+zone's `member_entities` attribute lists them, for your own cards and automations.
 Zones saved, renamed or deleted in Open House appear, rename or disappear by themselves. Hide a zone's entity
 in HA to leave it off.
 

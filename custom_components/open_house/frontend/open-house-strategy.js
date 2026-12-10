@@ -11,6 +11,9 @@
 //           type: custom:open-house
 //
 // Options (both strategies): title (view title, default "Zones"), max_columns (default 3).
+//
+// Under each zone are its Echos. While any zone an Echo belongs to is starting or playing, the Echo is
+// shown greyed out with a lock and can't be tapped, so it isn't used on its own mid-play.
 
 const PLATFORM = "open_house";
 
@@ -33,37 +36,83 @@ function webUiUrl(hass, entityIds) {
   return null;
 }
 
-function zoneSection(hass, entityId) {
-  const name = hass.states[entityId].attributes.friendly_name || entityId;
-  return {
-    type: "grid",
-    cards: [
-      {
-        type: "heading",
-        heading: name,
-        icon: "mdi:speaker-multiple",
-        badges: [
-          {
-            type: "button",
-            icon: "mdi:stop",
-            text: "Stop",
-            tap_action: {
-              action: "perform-action",
-              perform_action: "media_player.media_stop",
-              target: { entity_id: entityId },
-            },
-          },
-        ],
-      },
-      { type: "media-control", entity: entityId },
-      {
-        type: "tile",
-        entity: entityId,
-        name: "Controls",
-        features: [{ type: "media-player-source" }, { type: "media-player-volume-slider" }],
-      },
-    ],
+// While a zone is starting or playing, its Echos are busy: using one on its own would cut the zone off.
+const BUSY = ["playing", "buffering"];
+
+function members(hass, entityId) {
+  return (hass.states[entityId].attributes.member_entities || []).filter((id) => hass.states[id]);
+}
+
+// Every zone each Echo belongs to, so an Echo shared by two zones is greyed when either is playing.
+function zonesByEcho(hass, players) {
+  const out = {};
+  for (const zone of players) {
+    for (const echo of members(hass, zone)) (out[echo] = out[echo] || []).push(zone);
+  }
+  return out;
+}
+
+function echoCards(hass, echo, zones) {
+  const name = hass.states[echo].attributes.friendly_name || echo;
+  const size = { columns: 6 };
+  const free = {
+    type: "tile",
+    entity: echo,
+    name,
+    grid_options: size,
+    visibility: zones.map((z) => ({ condition: "state", entity: z, state_not: BUSY })),
   };
+  const busy = {
+    type: "tile",
+    entity: echo,
+    name,
+    icon: "mdi:lock",
+    color: "disabled",
+    hide_state: true,
+    tap_action: { action: "none" },
+    icon_tap_action: { action: "none" },
+    hold_action: { action: "none" },
+    double_tap_action: { action: "none" },
+    grid_options: size,
+    visibility: [{ condition: "or", conditions: zones.map((z) => ({ condition: "state", entity: z, state: BUSY })) }],
+  };
+  return [free, busy];
+}
+
+function zoneSection(hass, entityId, echoZones) {
+  const name = hass.states[entityId].attributes.friendly_name || entityId;
+  const echos = members(hass, entityId);
+  const cards = [
+    {
+      type: "heading",
+      heading: name,
+      icon: "mdi:speaker-multiple",
+      badges: [
+        {
+          type: "button",
+          icon: "mdi:stop",
+          text: "Stop",
+          tap_action: {
+            action: "perform-action",
+            perform_action: "media_player.media_stop",
+            target: { entity_id: entityId },
+          },
+        },
+      ],
+    },
+    { type: "media-control", entity: entityId },
+    {
+      type: "tile",
+      entity: entityId,
+      name: "Controls",
+      features: [{ type: "media-player-source" }, { type: "media-player-volume-slider" }],
+    },
+  ];
+  if (echos.length) {
+    cards.push({ type: "heading", heading: "Echos", heading_style: "subtitle" });
+    for (const echo of echos) cards.push(...echoCards(hass, echo, echoZones[echo] || [entityId]));
+  }
+  return { type: "grid", cards };
 }
 
 class OpenHouseViewStrategy extends HTMLElement {
@@ -81,7 +130,7 @@ class OpenHouseViewStrategy extends HTMLElement {
       badges: url
         ? [{ type: "shortcut", text: "Web UI", icon: "mdi:open-in-new", tap_action: { action: "url", url_path: url } }]
         : [],
-      sections: players.map((id) => zoneSection(hass, id)),
+      sections: players.map((id) => zoneSection(hass, id, zonesByEcho(hass, players))),
     };
     if (!players.length) {
       view.sections = [{
