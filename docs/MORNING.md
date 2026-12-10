@@ -14,19 +14,12 @@ Connect devices need Spotify Premium.
   the value you settle on).
 - Pause in Spotify. The zone stops after 30 s.
 
-### 2. Make the real zones
+### 2. Make the real zones ✅ done (10 Dec)
 
-Only test zones exist so far: GamingRoomZone, UpperHallwayTest and Upstairs. Suggested set: **Everywhere**,
-**Upstairs**, **Downstairs**, **Kitchen + Front Room**.
-- Zones → New in the web UI, or `oh zone-add Upstairs --members "Upper Hallway Echo,Bedroom Echo"`.
-- Press **Prepare now** on each. A brand-new Amazon music group takes 5–30 s before the Echos accept it.
-  A group with the same members is reused, not duplicated.
-- Mark a default zone with ★ for voice launches ("Alexa, open house stream").
-- Delete the test zones when you're done.
-- Each new zone appears in HA by itself as `media_player.open_house_<zone>`, and on the Open House dashboard.
-
-Only Echos in the same Amazon group play in sync. Two zones picked at once (AirPlay 2, or two plays) drift
-slightly apart, so make a zone for each combination you want in sync.
+**Upstairs** (4 Echos) and **Downstairs** (3 Echos), each with its own Amazon music group. The test zones are
+deleted. Both show in HA as `media_player.open_house_upstairs` / `_downstairs` and on the dashboard by
+themselves. Add more (Everywhere, Kitchen + Front Room) the same way whenever you want them; only Echos in
+the same zone play in sync.
 
 ### 3. Phase 0 tests (30–45 min)
 
@@ -35,10 +28,10 @@ From your laptop with `OH_URL=http://192.168.4.103:8790`, or from the web UI / H
 | # | Test | How | Pass |
 |---|---|---|---|
 | 1 | Restore during play | Settings → Restore room group → "Right after launch", then play to Upstairs | Upstairs keeps playing after the trigger restores |
-| 2 | Two zones at once | `oh play --zone Upstairs --radio "6 Music"`, then `oh play --zone Kitchen --album ...` | Both keep playing |
+| 2 | Two zones at once | `oh play --zone Upstairs --radio "6 Music"`, then `oh play --zone Downstairs --album ...` | Both keep playing |
 | 3 | Skip latency | `oh next --zone Upstairs` and time it | Under 5 s (note the number) |
-| 4 | Long run | Leave Everywhere on 6 Music for 2 h | No dropouts. `oh logs` shows no watchdog relaunch storms |
-| 5 | Launch on a zone Echo | Settings → Launch on → "An Echo in the zone", then play to Kitchen + Front Room | Plays. That Echo's room group is pointed, then restored; Gaming Room's is untouched |
+| 4 | Long run | Leave Upstairs or Downstairs on 6 Music for 2 h | No dropouts. `oh logs` shows no watchdog relaunch storms |
+| 5 | Launch on a zone Echo | Settings → Launch on → "An Echo in the zone", then play to Downstairs | Plays. That Echo's room group is pointed, then restored; Gaming Room's is untouched |
 
 If #1 passes, keep "Right after launch", so Gaming Room voice requests behave normally between plays. Otherwise
 go back to "When playback stops".
