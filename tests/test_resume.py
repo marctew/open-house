@@ -68,3 +68,49 @@ def test_resume_twice_and_newer_play_beats_snapshot(settings, db, events, music)
             await s.close()
 
     asyncio.run(run())
+
+
+def test_long_pause_stops_and_play_carries_on(settings, db, events, music, monkeypatch):
+    from openhouse import player as player_mod
+    monkeypatch.setattr(player_mod, "PAUSE_STOP_SECS", 0.05)
+    Indexer(db, music).scan()
+    z = db.upsert_zone("Kitchen", ["S1"])
+    album = db.one("SELECT id FROM albums WHERE title='Weight Of The Feather'")["id"]
+
+    class Bridge:
+        async def stop_zone(self, zone):
+            pass
+
+        async def restore_trigger(self):
+            pass
+
+        def zone_ready_in(self, serial):
+            return 0
+
+    async def run():
+        p = Player(settings, db, events, bridge=Bridge())
+        p._start_launch = lambda sess: None
+        await p.play(z["id"], {"type": "library", "album_id": album, "start": 0})
+        sess = p.by_zone[z["id"]]
+        sess.state = "playing"
+        await p.next(z["id"])                                # now on track 2
+        want = p.snapshot(sess)
+        assert want["start"] == 1
+
+        await p.pause(z["id"])
+        await asyncio.sleep(0.2)
+        assert z["id"] not in p.by_zone                      # stopped
+        assert db.get_setting(f"last_source:{z['id']}") == want
+
+        # a pause that is resumed in time is left alone
+        await p.play(z["id"], {"type": "library", "album_id": album})
+        s2 = p.by_zone[z["id"]]
+        s2.state = "playing"
+        await p.pause(z["id"])
+        s2.state = "playing"                                 # resumed
+        await asyncio.sleep(0.2)
+        assert p.by_zone.get(z["id"]) is s2
+        for s in list(p.sessions.values()):
+            await s.close()
+
+    asyncio.run(run())
