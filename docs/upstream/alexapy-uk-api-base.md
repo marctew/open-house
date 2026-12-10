@@ -1,4 +1,4 @@
-# Issue for alexapy (GitLab: keatontaylor/alexapy). Ready to file, not filed
+# Issue for alexapy: https://gitlab.com/keatontaylor/alexapy/-/issues/new (GitLab, not GitHub). Ready to file, not filed
 
 > Log lines captured 10 Dec 2026 with the workaround off (read-only calls, copy of the cookie store).
 > Filing is Marc's call, from his GitLab account: paste everything below the line.
