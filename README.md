@@ -44,7 +44,7 @@ openhouse/
   cli.py               `oh` command line
   web/                 the web UI (plain HTML/CSS/JS)
 tests/                 pytest: fake Alexa that behaves like the spike's findings
-custom_components/open_house/   Home Assistant integration (HACS), see docs/home-assistant.md
+custom_components/open_house/   Home Assistant integration (Marketplace/HACS), see docs/home-assistant.md
 tests_ha/              its tests, run inside Home Assistant's test harness
 ```
 
@@ -82,7 +82,7 @@ oh logs --skill -n 20
 
 ## Home Assistant
 
-There's a Home Assistant integration (install through HACS) that gives each saved zone a `media_player` with
+There's a Home Assistant integration (install through the Marketplace, or HACS before HA 2026.11) that gives each saved zone a `media_player` with
 the media browser: see [`docs/home-assistant.md`](docs/home-assistant.md). The MQTT entities below still work
 alongside it.
 

@@ -6,6 +6,7 @@ from typing import Final
 
 DOMAIN: Final = "open_house"
 MANUFACTURER: Final = "marctew"
+FRONTEND_VERSION: Final = "1.1.0"   # cache-busts the dashboard strategy JS
 
 CONF_TOKEN: Final = "token"
 

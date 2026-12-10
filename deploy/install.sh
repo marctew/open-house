@@ -10,13 +10,14 @@ APP=/opt/openhouse/app
 DATA=/opt/openhouse/data
 VENV=/opt/openhouse/.venv
 SPIKE=/opt/openhouse/spike
-REPO=git@github.com:marctew/open-house.git
+REPO=https://github.com/marctew/open-house.git   # public: no deploy key needed
 
 say() { printf '\033[1;36m==>\033[0m %s\n' "$*"; }
 
 # 1. Code
 if [ -d "$APP/.git" ]; then
   say "Updating $APP"
+  git -C "$APP" remote set-url origin "$REPO"
   git -C "$APP" pull --ff-only
 elif [ ! -d "$APP" ]; then
   say "Cloning into $APP"

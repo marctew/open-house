@@ -7,11 +7,11 @@ event stream and polls every 60 seconds as a fallback.
 
 It sits alongside the MQTT entities (`docs/ha-dashboard.md`) and doesn't replace them. Use either, or both.
 
-## Install with HACS
+## Install from the Marketplace (HACS before HA 2026.11)
 
-1. In Home Assistant open **HACS → ⋮ → Custom repositories**.
+1. In Home Assistant open **Settings → Marketplace → ⋮ → Custom repositories**.
 2. Repository: `https://github.com/marctew/open-house`, Type: **Integration**. Add it.
-3. Find **Open House** in HACS, download it, then restart Home Assistant.
+3. Find **Open House**, download it, then restart Home Assistant. Updates show up there too.
 
 To install by hand instead, copy `custom_components/open_house/` into `/config/custom_components/` and restart.
 
@@ -105,6 +105,35 @@ actions:
     data: {source: BBC Radio 6 Music}
 mode: single
 ```
+
+## Dashboard that builds itself
+
+The integration ships a dashboard strategy. Make a new dashboard (**Settings → Dashboards → Add dashboard →
+New dashboard from scratch**), open it, **⋮ → Edit dashboard → ⋮ → Raw configuration editor**, and replace
+everything with:
+
+```yaml
+strategy:
+  type: custom:open-house
+```
+
+Every time it loads it lays out one column per Open House zone: a heading with a **Stop** button, the media
+card (art, title, play/pause/skip) and a tile with the source list and volume slider, plus a **Web UI** link.
+Zones saved, renamed or deleted in Open House appear, rename or disappear by themselves. Hide a zone's entity
+in HA to leave it off.
+
+To put it on an existing dashboard as one view instead:
+
+```yaml
+views:
+  - title: Music
+    strategy:
+      type: custom:open-house
+```
+
+Options for either: `title` (the view's title, default "Zones") and `max_columns` (default 3). To edit the
+cards by hand, use **⋮ → Take control**. That freezes it as an ordinary dashboard, so new zones no longer
+appear on their own.
 
 ## Tests
 
