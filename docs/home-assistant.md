@@ -30,8 +30,10 @@ prompt asking for the new one.
 
 ## What you get
 
-One device and one `media_player` per saved zone, named after the zone (so "Upstairs" becomes
-`media_player.upstairs`). Zones added, renamed or deleted in Open House appear, rename or disappear by
+One device and one `media_player` per saved zone, named after the zone with an
+`open_house_` prefix (so "Upstairs" becomes `media_player.open_house_upstairs`), which keeps them apart
+from Alexa Media's players of the same name. An entity that already exists keeps its ID; rename it in
+HA if you want the prefix. Zones added, renamed or deleted in Open House appear, rename or disappear by
 themselves. Ad-hoc "Play to…" zones aren't included because `GET /api/zones` doesn't list them.
 
 | Open House zone state | Home Assistant state |
@@ -75,7 +77,7 @@ the end of the queue, or plays next, instead of replacing it.
 ```yaml
 action: media_player.play_media
 target:
-  entity_id: media_player.kitchen
+  entity_id: media_player.open_house_kitchen
 data:
   media_content_type: music
   media_content_id: radio:1
@@ -96,10 +98,10 @@ conditions:
     weekday: [mon, tue, wed, thu, fri]
 actions:
   - action: media_player.volume_set
-    target: {entity_id: media_player.kitchen}
+    target: {entity_id: media_player.open_house_kitchen}
     data: {volume_level: 0.25}
   - action: media_player.select_source
-    target: {entity_id: media_player.kitchen}
+    target: {entity_id: media_player.open_house_kitchen}
     data: {source: BBC Radio 6 Music}
 mode: single
 ```

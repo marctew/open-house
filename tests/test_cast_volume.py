@@ -15,7 +15,7 @@ def test_airplay_volume_mapping():
 
 
 def test_slider_debounced_and_only_while_playing(settings, db, events, monkeypatch):
-    monkeypatch.setattr(player_mod, "CAST_VOLUME_DEBOUNCE", 0.05)
+    monkeypatch.setattr(player_mod, "CAST_VOLUME_SETTLE", 0.05)
     monkeypatch.setattr(player_mod, "CAST_VOLUME_MIN_GAP", 0.05)
 
     async def run():
@@ -39,3 +39,52 @@ def test_slider_debounced_and_only_while_playing(settings, db, events, monkeypat
         return calls
 
     assert asyncio.run(run()) == [40]
+
+
+def test_slow_amazon_sends_only_the_final_value(settings, db, events, monkeypatch):
+    """Moves made while a slow Alexa call is in flight collapse into one follow-up call."""
+    monkeypatch.setattr(player_mod, "CAST_VOLUME_SETTLE", 0.05)
+    monkeypatch.setattr(player_mod, "CAST_VOLUME_MIN_GAP", 0.01)
+
+    async def run():
+        p = Player(settings, db, events, bridge=None)
+        calls = []
+
+        async def set_volume(zone_id, level, member=None):
+            calls.append(level)
+            await asyncio.sleep(0.3)              # Amazon being slow
+            p.volumes[zone_id] = level
+        p.set_volume = set_volume
+        p.by_zone[5] = SimpleNamespace(state="playing", source=SimpleNamespace(kind="spotify"))
+        p.cast_volume("spotify", 5, 30)
+        await asyncio.sleep(0.1)                  # settled, call in flight
+        for v in (35, 40, 45, 50):                # more moves while waiting on Amazon
+            p.cast_volume("spotify", 5, v)
+            await asyncio.sleep(0.02)
+        await asyncio.sleep(0.6)
+        return calls
+
+    assert asyncio.run(run()) == [30, 50]
+
+
+def test_slider_still_moving_waits(settings, db, events, monkeypatch):
+    monkeypatch.setattr(player_mod, "CAST_VOLUME_SETTLE", 0.1)
+
+    async def run():
+        p = Player(settings, db, events, bridge=None)
+        calls = []
+
+        async def set_volume(zone_id, level, member=None):
+            calls.append(level)
+            p.volumes[zone_id] = level
+        p.set_volume = set_volume
+        p.by_zone[5] = SimpleNamespace(state="playing", source=SimpleNamespace(kind="airplay"))
+        for v in range(10, 60, 5):                # a slow drag: 0.05s steps, never still for 0.1s
+            p.cast_volume("airplay", 5, v)
+            await asyncio.sleep(0.05)
+        early = list(calls)
+        await asyncio.sleep(0.2)
+        return early, calls
+
+    early, calls = asyncio.run(run())
+    assert early == [] and calls == [55]

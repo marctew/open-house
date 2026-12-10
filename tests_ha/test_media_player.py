@@ -53,8 +53,8 @@ from custom_components.open_house.const import DOMAIN
 
 from .fake_server import FakeOpenHouse, library_source, zone
 
-KITCHEN = "media_player.kitchen"
-UPSTAIRS = "media_player.upstairs"
+KITCHEN = "media_player.open_house_kitchen"
+UPSTAIRS = "media_player.open_house_upstairs"
 
 
 async def wait_for(hass: HomeAssistant, check: Callable[[], bool], timeout: float = 3.0) -> None:
@@ -166,7 +166,7 @@ async def test_zones_added_renamed_removed(hass: HomeAssistant, loaded: MockConf
     fake.zones[1]["name"] = "Kitchen Diner"
     del fake.zones[2]
     fake.push("zones", {"type": "zones"})
-    await wait_for(hass, lambda: hass.states.get("media_player.garden") is not None)
+    await wait_for(hass, lambda: hass.states.get("media_player.open_house_garden") is not None)
     await wait_for(hass, lambda: hass.states.get(UPSTAIRS) is None)
     ent_reg, dev_reg = er.async_get(hass), dr.async_get(hass)
     assert ent_reg.async_get_entity_id(MP_DOMAIN, DOMAIN, f"{loaded.entry_id}_zone_2") is None
@@ -433,3 +433,16 @@ async def test_browse_image_proxy(hass: HomeAssistant, loaded: MockConfigEntry, 
     resp = await client.get(artist["children"][0]["thumbnail"])
     assert resp.status == HTTPStatus.OK
     assert await resp.read() == b"\x89PNGart"
+
+
+async def test_existing_entity_ids_are_kept(hass, entry, fake) -> None:
+    """An entity already in the registry under an old ID keeps it after the prefix change."""
+    from homeassistant.helpers import entity_registry as er
+
+    er.async_get(hass).async_get_or_create("media_player", DOMAIN, f"{entry.entry_id}_zone_1",
+                                           suggested_object_id="kitchen", config_entry=entry)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get("media_player.kitchen") is not None
+    assert hass.states.get("media_player.open_house_kitchen") is None
+    assert hass.states.get("media_player.open_house_upstairs") is not None

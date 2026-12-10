@@ -26,7 +26,7 @@ IDLE_STOP_SECS = 120          # queue ran out: stop the zone after this long
 RELAUNCH_MAX = 3              # watchdog: max relaunches ...
 RELAUNCH_WINDOW = 300         # ... per 5 minutes
 RESUME_MAX_AGE = 600          # only resume after a restart (deploy, crash), not a reboot hours later
-CAST_VOLUME_DEBOUNCE = 0.6    # wait for the slider to settle
+CAST_VOLUME_SETTLE = 1.0      # the phone slider must be still this long before we send it
 CAST_VOLUME_MIN_GAP = 1.5     # between Alexa volume calls from a phone
 CAST_GRACE_SECS = 30          # Spotify/AirPlay: stop this long after the cast stops
 
@@ -107,6 +107,7 @@ class Player:
         self.receivers.on_meta = self._receiver_meta
         self.receivers.on_volume = self.cast_volume
         self._cast_vol: dict[int, int] = {}            # zone -> latest phone volume, not yet applied
+        self._cast_vol_at: dict[int, float] = {}       # zone -> when the phone last moved it
         self._cast_vol_task: dict[int, asyncio.Task] = {}
         self.sessions: dict[str, Session] = {}
         self.by_zone: dict[int, Session] = {}
@@ -595,20 +596,25 @@ class Player:
         """The phone's volume slider (AirPlay pvol / Spotify volume) sets the zone's Echo volume.
 
         Ignored until the zone is actually playing that cast (the phone reports its volume on connect,
-        before the Echo starts, and we don't want a stale 100% blasting out). Debounced and rate-limited
-        so dragging the slider makes a few Alexa calls, not dozens."""
+        before the Echo starts, and we don't want a stale 100% blasting out). Only the value the slider
+        settles on is sent: a drag, or a burst while Amazon is slow to answer, makes one Alexa call."""
         sess = self.by_zone.get(zone_id)
         if not (sess and sess.state == "playing" and sess.source and getattr(sess.source, "kind", None) == kind):
             return
         self._cast_vol[zone_id] = pct
+        self._cast_vol_at[zone_id] = asyncio.get_running_loop().time()
         t = self._cast_vol_task.get(zone_id)
         if t is None or t.done():
             self._cast_vol_task[zone_id] = asyncio.create_task(self._apply_cast_volume(zone_id),
                                                                name=f"cast-volume-{zone_id}")
 
     async def _apply_cast_volume(self, zone_id: int) -> None:
-        await asyncio.sleep(CAST_VOLUME_DEBOUNCE)
+        loop = asyncio.get_running_loop()
         while zone_id in self._cast_vol:
+            quiet = loop.time() - self._cast_vol_at.get(zone_id, 0.0)
+            if quiet < CAST_VOLUME_SETTLE:          # still moving: wait for it to settle
+                await asyncio.sleep(CAST_VOLUME_SETTLE - quiet)
+                continue
             pct = self._cast_vol.pop(zone_id)
             if pct == self.volumes.get(zone_id):
                 continue
@@ -617,7 +623,8 @@ class Player:
                 log.info("zone %s volume %s%% from the phone", zone_id, pct)
             except Exception as e:
                 log.warning("phone volume for zone %s failed: %s", zone_id, e)
-            await asyncio.sleep(CAST_VOLUME_MIN_GAP)
+            if zone_id in self._cast_vol:           # moved again while Amazon answered
+                await asyncio.sleep(CAST_VOLUME_MIN_GAP)
 
     def _receiver_meta(self, kind: str, zone_id: int) -> None:
         sess = self.by_zone.get(zone_id)

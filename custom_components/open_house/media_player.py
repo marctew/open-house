@@ -20,6 +20,7 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
+from homeassistant.util import slugify
 
 from . import OpenHouseConfigEntry
 from .api import (
@@ -102,6 +103,9 @@ class OpenHouseZonePlayer(CoordinatorEntity[OpenHouseCoordinator], MediaPlayerEn
         entry = coordinator.config_entry
         self._attr_unique_id = unique_id(entry, zone_id)
         self._view = self._make_view()
+        # New entities get media_player.open_house_<zone>, so they don't clash with Alexa Media's
+        # players of the same name. Ones already in the registry keep whatever ID they have.
+        self.entity_id = f"media_player.{DOMAIN}_{slugify(self._view.name) or zone_id}"
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, self._attr_unique_id)},
             name=self._view.name,
