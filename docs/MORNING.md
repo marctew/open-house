@@ -183,9 +183,11 @@ OH_URL=http://192.168.4.103:8790 python scripts/smoke.py --zone Upstairs
 - **HA card:** `docs/ha-dashboard.md`, once zones exist.
 - **API token:** set `API_TOKEN` if you want to use the API over Tailscale. Or add `100.64.0.0/10`
   to `TRUSTED_NETWORKS`.
-- **Old music skill and Lambdas:** delete them in the Alexa and AWS consoles when you're happy
-  (I can't reach either).
-- **alexapy bug:** ready to file, with the log lines captured. Paste `docs/upstream/alexapy-uk-api-base.md` into a new issue at https://gitlab.com/keatontaylor/alexapy/-/issues/new (GitLab, not GitHub).
+- ✅ **Old music skill and Lambdas** deleted (10 Dec). The only Open House skill left is the Custom one,
+  with the ID ending `0da271`.
+- ✅ **`wip/ui-wiring` branch** deleted (10 Dec).
+- ⏸ **alexapy bug:** parked in Docket (#90) until you have a GitLab account. The text is ready in
+  `docs/upstream/alexapy-uk-api-base.md`; file it at https://gitlab.com/keatontaylor/alexapy/-/issues/new.
 
 ## Useful commands
 
