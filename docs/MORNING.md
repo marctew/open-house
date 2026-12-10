@@ -185,7 +185,7 @@ OH_URL=http://192.168.4.103:8790 python scripts/smoke.py --zone Upstairs
   to `TRUSTED_NETWORKS`.
 - **Old music skill and Lambdas:** delete them in the Alexa and AWS consoles when you're happy
   (I can't reach either).
-- **alexapy bug:** the draft is in `docs/upstream/alexapy-uk-api-base.md` and needs one log line before filing.
+- **alexapy bug:** ready to file, with the log lines captured. Paste `docs/upstream/alexapy-uk-api-base.md` into a new issue on GitLab (keatontaylor/alexapy).
 
 ## Useful commands
 
