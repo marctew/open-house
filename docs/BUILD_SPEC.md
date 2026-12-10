@@ -245,7 +245,8 @@ Auth: LAN-only by default. A bearer token is needed off the LAN. The Cloudflare 
 
 - Same LXC (447, `openhouse`). It already has the Unraid share bind-mounted at `/mnt/unraid` and the
   Cloudflare tunnel route `openhouse.marctew.com`.
-- Docker Compose: `openhouse` (API, engine and bridge), `librespot@zone` and `shairport@zone`. The
+- *(Superseded 10 Dec: no Docker. It runs under systemd on the LXC, with the receivers as subprocesses.
+  See README.)* Docker Compose: `openhouse` (API, engine and bridge), `librespot@zone` and `shairport@zone`. The
   per-zone instances are managed by the app via the Docker API, or as subprocesses in the main
   container (simpler; preferred for v1). Mosquitto is Marc's existing broker.
 - Secrets in `.env`, outside git: `AMAZON_EMAIL`, `AMAZON_PASSWORD`, `AMAZON_OTP_SECRET` (quoted),
