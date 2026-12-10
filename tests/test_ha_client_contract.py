@@ -69,16 +69,20 @@ async def test_integration_client_against_real_app(settings, fake, music):
         client = oh.OpenHouseClient(http, base)
         assert (await client.meta())["app"] == "openhouse"
 
-        # saved zones are listed; ad-hoc ones aren't
+        # saved zones are listed, with a one-Echo zone for each of their Echos; ad-hoc ones aren't
         async with http.post(f"{base}/api/zones",
                              json={"name": "Upstairs", "members": UP}) as r:
             zid = (await r.json())["id"]
         async with http.post(f"{base}/api/zones/adhoc", json={"members": [UP[0]]}) as r:
+            assert r.status == 200 and (await r.json())["echo"]       # reuses the Echo's own zone
+        async with http.post(f"{base}/api/zones/adhoc", json={"members": UP + ["G2A0P308814100W0"]}) as r:
             assert r.status == 200
         zones = await client.zones()
-        assert [z["name"] for z in zones] == ["Upstairs"]
+        assert [(z["name"], z["echo"]) for z in zones] == [
+            ("Gaming Room Echo", True), ("Upper Hallway Echo", True), ("Upstairs", False)]
+        zones = [z for z in zones if not z["echo"]]
         view = oh.zone_view(zones[0], client.base_url)
-        assert (view.zone_id, view.state, view.raw_state) == (zid, "idle", "stopped")
+        assert (view.zone_id, view.state, view.raw_state, view.echo) == (zid, "idle", "stopped", False)
         assert sorted(view.members) == ["Gaming Room Echo", "Upper Hallway Echo"]
 
         # library browsing endpoints have the fields the media browser reads

@@ -63,7 +63,7 @@ class MqttBridge:
             "value_template": "{{ value_json.message | default('none') | truncate(250) }}",
             "json_attributes_topic": f"{self.p}/last_error", "device": self.device, "icon": "mdi:alert",
             **avail})
-        zones = self.ctx.db.zones(saved_only=True)
+        zones = self.ctx.db.zones(saved_only=True, echo=False)   # Echo zones: HA integration only
         current = {z["id"] for z in zones}
         for zid in self._zone_ids - current:          # removed zones: clear their entities
             for comp, obj in (("select", "source"), ("button", "play"), ("button", "stop"), ("button", "next"),

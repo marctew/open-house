@@ -120,6 +120,7 @@ class ZoneView:
     raw_state: str = "stopped"
     members: tuple[str, ...] = ()         # Echo names
     member_serials: tuple[str, ...] = ()  # Echo serial numbers
+    echo: bool = False                    # a one-Echo zone made for an Echo in a zone
 
 
 # Session states: new | launching | playing | paused | idle | stopped | failed; "stopped" with no session.
@@ -176,6 +177,7 @@ def zone_view(zone: Mapping[str, Any], base_url: str) -> ZoneView:
         error=session.get("error"),
         members=tuple(zone.get("member_names") or zone.get("members") or ()),
         member_serials=tuple(zone.get("members") or ()),
+        echo=bool(zone.get("echo")),
     )
 
 

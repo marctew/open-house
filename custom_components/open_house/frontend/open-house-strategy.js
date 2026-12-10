@@ -12,8 +12,9 @@
 //
 // Options (both strategies): title (view title, default "Zones"), max_columns (default 3).
 //
-// Under each zone are its Echos. While any zone an Echo belongs to is starting or playing, the Echo is
-// shown greyed out with a lock and can't be tapped, so it isn't used on its own mid-play.
+// Under each zone are its Echos, each with the same controls as a zone (Open House makes a one-Echo
+// zone for every Echo in a zone). While any zone an Echo belongs to is starting or playing, the Echo is
+// shown greyed out with a lock and can't be used, so it isn't played on its own mid-play.
 
 const PLATFORM = "open_house";
 
@@ -39,6 +40,18 @@ function webUiUrl(hass, entityIds) {
 // While a zone is starting or playing, its Echos are busy: using one on its own would cut the zone off.
 const BUSY = ["playing", "buffering"];
 
+const isEcho = (hass, id) => !!hass.states[id].attributes.echo_zone;
+
+// Alexa media player -> the Open House one-Echo zone that plays on it.
+function echoPlayers(hass, players) {
+  const out = {};
+  for (const id of players.filter((p) => isEcho(hass, p))) {
+    const m = members(hass, id);
+    if (m.length === 1) out[m[0]] = id;
+  }
+  return out;
+}
+
 function members(hass, entityId) {
   return (hass.states[entityId].attributes.member_entities || []).filter((id) => hass.states[id]);
 }
@@ -52,16 +65,26 @@ function zonesByEcho(hass, players) {
   return out;
 }
 
-function echoCards(hass, echo, zones) {
+function echoCards(hass, echo, zones, player) {
   const name = hass.states[echo].attributes.friendly_name || echo;
-  const size = { columns: 6 };
-  const free = {
-    type: "tile",
-    entity: echo,
-    name,
-    grid_options: size,
-    visibility: zones.map((z) => ({ condition: "state", entity: z, state_not: BUSY })),
-  };
+  const size = { columns: player ? 12 : 6 };
+  const visibility = zones.map((z) => ({ condition: "state", entity: z, state_not: BUSY }));
+  const free = player
+    ? {
+        type: "vertical-stack",
+        grid_options: size,
+        visibility,
+        cards: [
+          { type: "media-control", entity: player, name },
+          {
+            type: "tile",
+            entity: player,
+            name: "Controls",
+            features: [{ type: "media-player-source" }, { type: "media-player-volume-slider" }],
+          },
+        ],
+      }
+    : { type: "tile", entity: echo, name, grid_options: size, visibility };
   const busy = {
     type: "tile",
     entity: echo,
@@ -79,7 +102,7 @@ function echoCards(hass, echo, zones) {
   return [free, busy];
 }
 
-function zoneSection(hass, entityId, echoZones) {
+function zoneSection(hass, entityId, echoZones, echoPlayer) {
   const name = hass.states[entityId].attributes.friendly_name || entityId;
   const echos = members(hass, entityId);
   const cards = [
@@ -110,15 +133,18 @@ function zoneSection(hass, entityId, echoZones) {
   ];
   if (echos.length) {
     cards.push({ type: "heading", heading: "Echos", heading_style: "subtitle" });
-    for (const echo of echos) cards.push(...echoCards(hass, echo, echoZones[echo] || [entityId]));
+    for (const echo of echos) {
+      cards.push(...echoCards(hass, echo, echoZones[echo] || [entityId], echoPlayer[echo]));
+    }
   }
   return { type: "grid", cards };
 }
 
 class OpenHouseViewStrategy extends HTMLElement {
   static async generate(config, hass) {
-    const players = zonePlayers(hass);
-    const url = webUiUrl(hass, players);
+    const all = zonePlayers(hass);
+    const players = all.filter((id) => !isEcho(hass, id));
+    const url = webUiUrl(hass, all);
     const view = {
       type: "sections",
       max_columns: config.max_columns || 3,
@@ -130,7 +156,7 @@ class OpenHouseViewStrategy extends HTMLElement {
       badges: url
         ? [{ type: "shortcut", text: "Web UI", icon: "mdi:open-in-new", tap_action: { action: "url", url_path: url } }]
         : [],
-      sections: players.map((id) => zoneSection(hass, id, zonesByEcho(hass, players))),
+      sections: players.map((id) => zoneSection(hass, id, zonesByEcho(hass, players), echoPlayers(hass, all))),
     };
     if (!players.length) {
       view.sections = [{

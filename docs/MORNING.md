@@ -60,7 +60,7 @@ OH_URL=http://192.168.4.103:8790 python scripts/smoke.py --zone Upstairs
 | AirPlay | AirPlay 2 by default (an iPhone can tick several zones). Tested from your iPhone, one zone and two |
 | Phone volume | The AirPlay/Spotify slider sets the Echo volume, sending only the settled value |
 | Spotify Connect | Running, one device per zone. Untested: needs Premium |
-| Home Assistant | Integration installed from the Marketplace: `media_player.open_house_*`, one per zone. Tested playing from HA. Dashboard: "Open House" in the sidebar |
+| Home Assistant | Integration installed from the Marketplace: `media_player.open_house_*`, one per zone. Tested playing from HA. Dashboard: "Open House" in the sidebar, each Echo playable on its own under its zone |
 | Stop when paused | A zone left paused stops after 15 min (Settings → Playback → Stop when paused). Play carries on from the same track |
 | Restarts | Zones that were playing come back by themselves within 10 min of a restart |
 | Amazon health | `/api/status` → `alexa.amazon`: slow calls, timeouts and throttling per hour |

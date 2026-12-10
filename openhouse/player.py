@@ -269,12 +269,30 @@ class Player:
             self._emit(sess)
             return self.zone_state(zone_id)
 
+        await self._stop_overlapping(zone)
         if sess:  # paused / failed: reuse the stream, relaunch Alexa
             await self._set_source(sess, source)
         else:
             sess = await self._new_session(zone, source)
         self._start_launch(sess)
         return self.zone_state(zone_id)
+
+    async def _stop_overlapping(self, zone: dict) -> None:
+        """A newer play wins: end other sessions on any of this zone's Echos (e.g. a zone and one of
+        its Echos played on its own). If this zone covers all of theirs, the launch takes the Echos over,
+        so only the session goes; otherwise Alexa is told to stop too."""
+        mine = set(zone["members"])
+        for zid, other in list(self.by_zone.items()):
+            theirs = set((other.zone or {}).get("members") or [])
+            if zid == zone["id"] or not (mine & theirs):
+                continue
+            log.info("%s takes over from %s", zone["name"], other.zone["name"])
+            if theirs <= mine:
+                other.cancel_timer("launch")
+                await self._drop_session(other)
+                self.events.publish("zone_state", **self.zone_state(zid))
+            else:
+                await self.stop(zid, restore=False)
 
     async def _new_session(self, zone: dict | None, source) -> Session:
         sess = Session(zone, self.s.output_format, self.s.public_base_url)
@@ -344,7 +362,7 @@ class Player:
             self.events.error("launch", repr(e), zone=zone["name"])
         self._emit(sess)
 
-    async def stop(self, zone_id: int) -> dict:
+    async def stop(self, zone_id: int, restore: bool = True) -> dict:
         sess = self.by_zone.get(zone_id)
         zone = self.zone(zone_id)
         if sess:
@@ -356,7 +374,8 @@ class Player:
             self.events.error("stop", str(e), zone=zone["name"])
         if sess:
             await self._drop_session(sess)
-        await self._maybe_restore()
+        if restore:
+            await self._maybe_restore()
         self.events.publish("zone_state", **self.zone_state(zone_id))
         return self.zone_state(zone_id)
 

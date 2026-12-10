@@ -471,3 +471,13 @@ async def test_member_entities_match_echo_players(hass: HomeAssistant, entry: Mo
     assert hass.states.get(KITCHEN).attributes["member_entities"] == [
         "media_player.kitchen_echo", "media_player.kitchen_dot"]
     assert hass.states.get(UPSTAIRS).attributes["member_entities"] == []
+
+
+async def test_echo_zone_is_marked(hass: HomeAssistant, loaded: MockConfigEntry, fake: FakeOpenHouse) -> None:
+    """One-Echo zones (made by Open House for each Echo in a zone) get a player flagged for the dashboard."""
+    await connected(hass, fake)
+    assert hass.states.get(KITCHEN).attributes["echo_zone"] is False
+    fake.zones[4] = {**zone(4, "Gaming Room Echo"), "echo": True}
+    fake.push("zones", {"type": "zones"})
+    await wait_for(hass, lambda: hass.states.get("media_player.open_house_gaming_room_echo") is not None)
+    assert hass.states.get("media_player.open_house_gaming_room_echo").attributes["echo_zone"] is True

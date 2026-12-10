@@ -162,6 +162,7 @@ class OpenHouseZonePlayer(CoordinatorEntity[OpenHouseCoordinator], MediaPlayerEn
             "zone_id": view.zone_id,
             "members": list(view.members),
             "member_entities": self._member_entities(view.member_serials),
+            "echo_zone": view.echo,
             "open_house_state": view.raw_state,
             "error": view.error,
         }

@@ -227,7 +227,7 @@ function closeSheet() { $('#sheet-root').innerHTML = ''; }
 
 // ---- Play to…
 async function openPlayTo(source = null) {
-  const saved = S.zones.filter((z) => z.saved);
+  const saved = S.zones.filter((z) => z.saved && !z.echo);
   const cur = currentZone.get();
   const sheet = openSheet({
     title: source ? 'Play to…' : 'Choose zone',
@@ -550,7 +550,7 @@ function bindSlider(inp, onValue) {
 // ============================================================ pages
 function renderHome() {
   const v = $('#view');
-  const shown = S.zones.filter((z) => z.saved || z.state !== 'stopped');
+  const shown = S.zones.filter((z) => (z.saved && !z.echo) || z.state !== 'stopped');
   const anyPlaying = S.zones.some((z) => z.state !== 'stopped');
   v.innerHTML = `<div class="page-head"><h1>Home</h1>
       ${anyPlaying ? `<button class="btn sm ghost" data-stopall aria-label="Stop all zones">${ic('stop', 'sm')}Stop all</button>` : ''}</div>
@@ -898,7 +898,7 @@ function openStationEditor(st) {
 // ---- Zones
 async function renderZones() {
   const v = $('#view');
-  const saved = S.zones.filter((z) => z.saved);
+  const saved = S.zones.filter((z) => z.saved && !z.echo);
   v.innerHTML = `<div class="page-head"><h1>Zones</h1><button class="btn sm primary" data-new>${ic('plus', 'sm')}New zone</button></div>
     ${saved.length ? `<div class="cards">${saved.map((z) => {
       const r = readyIn(z);
@@ -1017,7 +1017,7 @@ function renderPrefs(force = false) {
   const opts = st.options || {};
   const speakers = ((S.devices && S.devices.speakers) || []).map((d) => d.name).filter(Boolean);
   if (st.trigger_device && !speakers.includes(st.trigger_device)) speakers.unshift(st.trigger_device);
-  const saved = S.zones.filter((z) => z.saved);
+  const saved = S.zones.filter((z) => z.saved && !z.echo);
   const sel = (key, values, labels = {}) => `<select data-set="${key}" id="set-${key}">${values.map((x) =>
     `<option value="${esc(x)}" ${String(st[key] ?? '') === String(x) ? 'selected' : ''}>${esc(labels[x] || x)}</option>`).join('')}</select>`;
   box.innerHTML = `<h2>${ic('gear', 'sm')}Playback</h2>

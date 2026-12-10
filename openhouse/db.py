@@ -95,6 +95,9 @@ class DB:
         self.lock = threading.RLock()
         with self.lock:
             self.conn.executescript(SCHEMA)
+            cols = {r[1] for r in self.conn.execute("PRAGMA table_info(zones)")}
+            if "echo" not in cols:      # one-Echo zones made for each member of a saved zone
+                self.conn.execute("ALTER TABLE zones ADD COLUMN echo INTEGER DEFAULT 0")
             if not self.one("SELECT 1 FROM stations LIMIT 1"):
                 for name, url, codec, sort in SEED_STATIONS:
                     self.exec("INSERT INTO stations(name, url, codec, sort) VALUES (?,?,?,?)",
@@ -147,8 +150,10 @@ class DB:
                   "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, json.dumps(value)))
 
     # ---- zones -----------------------------------------------------------
-    def zones(self, saved_only: bool = False) -> list[dict]:
-        rows = self.all("SELECT * FROM zones" + (" WHERE saved=1" if saved_only else "") + " ORDER BY name")
+    def zones(self, saved_only: bool = False, echo: bool = True) -> list[dict]:
+        where = [w for w, on in (("saved=1", saved_only), ("echo=0", not echo)) if on]
+        rows = self.all("SELECT * FROM zones" + (" WHERE " + " AND ".join(where) if where else "")
+                        + " ORDER BY name")
         for r in rows:
             r["members"] = json.loads(r.pop("members_json"))
         return rows
@@ -165,6 +170,43 @@ class DB:
             if sorted(z["members"]) == key:
                 return z
         return None
+
+    def sync_echo_zones(self, names: dict[str, str], busy: set[int] = frozenset()) -> bool:
+        """Keep one Echo zone for every Echo in a saved zone, so each Echo can play on its own.
+        `names` maps serial -> Echo name. Echo zones in `busy` (playing) are never removed.
+        Returns True if anything changed."""
+        zones = self.zones()
+        parents = [z for z in zones if z["saved"] and not z["echo"]]
+        wanted = {m for z in parents for m in z["members"] if len(z["members"]) > 1}
+        own_zone = {z["members"][0] for z in parents if len(z["members"]) == 1}
+        taken = {z["name"] for z in zones}
+        changed = False
+        by_serial = {z["members"][0]: z for z in zones if z["echo"] and len(z["members"]) == 1}
+        for serial in sorted(wanted - own_zone):
+            if serial in by_serial:
+                continue
+            adhoc = next((z for z in zones if not z["saved"] and not z["echo"] and z["members"] == [serial]), None)
+            name = names.get(serial) or serial
+            if adhoc:
+                taken.discard(adhoc["name"])
+            if name in taken:
+                name = f"{name} (Echo)"
+            if name in taken:
+                if not adhoc:
+                    continue
+                name = adhoc["name"]
+            if adhoc:
+                self.exec("UPDATE zones SET echo=1, saved=1, name=? WHERE id=?", (name, adhoc["id"]))
+            else:
+                self.exec("INSERT INTO zones(name, members_json, saved, echo, created_at) VALUES (?,?,1,1,?)",
+                          (name, json.dumps([serial]), time.time()))
+            taken.add(name)
+            changed = True
+        for serial, z in by_serial.items():
+            if (serial not in wanted or serial in own_zone) and z["id"] not in busy:
+                self.exec("DELETE FROM zones WHERE id=?", (z["id"],))
+                changed = True
+        return changed
 
     def upsert_zone(self, name: str, members: list[str], saved: bool = True) -> dict:
         existing = self.one("SELECT id FROM zones WHERE name=?", (name,))

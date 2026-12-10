@@ -92,6 +92,14 @@ class Ctx:
             sess.encoder.end_listeners()
         self.events.close_all()
 
+    async def sync_zones(self) -> bool:
+        """Refresh the one-Echo zones and the Spotify/AirPlay receivers after zones change."""
+        names = {r["serial"]: r["name"] for r in self.db.all("SELECT serial, name FROM devices")}
+        names.update({d["serial"]: d["name"] for d in self.bridge.devices.values()})
+        changed = self.db.sync_echo_zones(names, busy=set(self.player.by_zone))
+        await self.receivers.sync(self.db.zones(saved_only=True, echo=False))
+        return changed
+
     def __init__(self, settings, client=None, verifier=None) -> None:
         self.s = settings
         self.db = DB(settings.db_path)
@@ -123,10 +131,12 @@ def create_app(settings=None, client=None, verifier=None, start_background: bool
             if settings.alexa_enabled:
                 async def start_alexa():
                     await ctx.bridge.start()
+                    if await ctx.sync_zones():
+                        ctx.events.publish("zones")
                     await ctx.player.resume_after_restart()
                 ctx.tasks.append(asyncio.create_task(start_alexa(), name="bridge-start"))
             ctx.tasks.append(asyncio.create_task(_library_loop(ctx), name="library-loop"))
-            await ctx.receivers.sync(ctx.db.zones(saved_only=True))
+            await ctx.receivers.sync(ctx.db.zones(saved_only=True, echo=False))
             if settings.mqtt_host:
                 from ..mqtt import MqttBridge
                 ctx.mqtt = MqttBridge(settings, ctx)
@@ -307,7 +317,7 @@ def create_app(settings=None, client=None, verifier=None, start_background: bool
             overrides[k] = v
         ctx.db.set_setting("overrides", overrides)
         if restart_airplay:
-            await ctx.receivers.restart_airplay(ctx.db.zones(saved_only=True))
+            await ctx.receivers.restart_airplay(ctx.db.zones(saved_only=True, echo=False))
         if refresh:
             try:
                 await ctx.bridge.refresh()
@@ -333,7 +343,7 @@ def create_app(settings=None, client=None, verifier=None, start_background: bool
                 "member_names": [names.get(m, m) for m in z["members"]], "default": bool(z["is_default"]),
                 "saved": bool(z["saved"]), "alexa_group_serial": z["alexa_group_serial"],
                 "ready_in": st["ready_in"], "state": st["state"], "session": st["session"],
-                "volume": st["volume"], "member_volumes": st.get("member_volumes", {})}
+                "volume": st["volume"], "member_volumes": st.get("member_volumes", {}), "echo": bool(z.get("echo"))}
 
     @app.get("/api/zones")
     async def zones(all: bool = False):
@@ -347,7 +357,7 @@ def create_app(settings=None, client=None, verifier=None, start_background: bool
         z = ctx.db.upsert_zone(name, members, saved=True)
         if body.get("default"):
             ctx.db.exec("UPDATE zones SET is_default=(id=?)", (z["id"],))
-        await ctx.receivers.sync(ctx.db.zones(saved_only=True))
+        await ctx.sync_zones()
         ctx.events.publish("zones")
         return zone_out(ctx.db.zone(z["id"]))
 
@@ -378,7 +388,7 @@ def create_app(settings=None, client=None, verifier=None, start_background: bool
             ctx.db.exec("UPDATE zones SET saved=? WHERE id=?", (int(bool(body["saved"])), zone_id))
         if body.get("default"):
             ctx.db.exec("UPDATE zones SET is_default=(id=?)", (zone_id,))
-        await ctx.receivers.sync(ctx.db.zones(saved_only=True))
+        await ctx.sync_zones()
         ctx.events.publish("zones")
         return zone_out(ctx.db.zone(zone_id))
 
@@ -387,7 +397,7 @@ def create_app(settings=None, client=None, verifier=None, start_background: bool
         if zone_id in ctx.player.by_zone:
             await ctx.player.stop(zone_id)
         ctx.db.exec("DELETE FROM zones WHERE id=?", (zone_id,))
-        await ctx.receivers.sync(ctx.db.zones(saved_only=True))
+        await ctx.sync_zones()
         ctx.events.publish("zones")
         return {"deleted": zone_id}
 
