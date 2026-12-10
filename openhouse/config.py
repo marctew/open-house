@@ -69,6 +69,8 @@ class Settings:
     # spotify / airplay
     librespot_bin: str = "librespot"
     shairport_bin: str = "shairport-sync"
+    shairport2_bin: str = "/opt/shairport-ap2/bin/shairport-sync"   # built --with-airplay-2 (needs nqptp)
+    airplay_version: str = "auto"      # auto (2 if shairport2_bin exists), 1 or 2
     spotify_enabled: bool = False
     airplay_enabled: bool = False
     spotify_bitrate: int = 320
@@ -131,12 +133,16 @@ def load(env_file: str | os.PathLike | None = None) -> Settings:
         mqtt_discovery_prefix=e("MQTT_DISCOVERY_PREFIX", "homeassistant"),
         librespot_bin=e("LIBRESPOT_BIN", "librespot"),
         shairport_bin=e("SHAIRPORT_BIN", "shairport-sync"),
+        shairport2_bin=e("SHAIRPORT2_BIN", "/opt/shairport-ap2/bin/shairport-sync"),
+        airplay_version=e("AIRPLAY_VERSION", "auto"),
         spotify_enabled=_bool(e("SPOTIFY_ENABLED"), False),
         airplay_enabled=_bool(e("AIRPLAY_ENABLED"), False),
         spotify_bitrate=int(e("SPOTIFY_BITRATE", "320")),
     )
     if s.trigger_restore not in ("on_stop", "after_launch", "never"):
         raise ValueError("TRIGGER_RESTORE must be on_stop, after_launch or never")
+    if s.airplay_version not in ("auto", "1", "2"):
+        raise ValueError("AIRPLAY_VERSION must be auto, 1 or 2")
     if s.trigger_mode not in ("fixed", "member"):
         raise ValueError("TRIGGER_MODE must be fixed or member")
     if s.output_format not in ("mp3", "aac"):

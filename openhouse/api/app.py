@@ -70,6 +70,7 @@ EDITABLE = {
     "output_format": ("mp3", "aac"),
     "trigger_phrase": None,
     "trigger_device": None,
+    "airplay_version": ("auto", "1", "2"),
 }
 
 
@@ -238,6 +239,7 @@ def create_app(settings=None, client=None, verifier=None, start_background: bool
         d = ctx.db.one("SELECT id FROM zones WHERE is_default=1")
         vals = {k: getattr(settings, k) for k in EDITABLE}
         vals["crossfade_secs"] = str(int(settings.crossfade_secs))
+        vals["airplay_active"] = "2" if ctx.receivers.airplay2() else "1"
         return {**vals,
                 "default_zone": d["id"] if d else None,
                 "options": {k: v for k, v in EDITABLE.items() if v},
@@ -250,7 +252,7 @@ def create_app(settings=None, client=None, verifier=None, start_background: bool
     @app.patch("/api/settings")
     async def patch_settings(body: dict = Body(...)):
         overrides = ctx.db.get_setting("overrides") or {}
-        refresh = False
+        refresh = restart_airplay = False
         for k, v in body.items():
             if k == "default_zone":
                 if v is None:
@@ -274,9 +276,13 @@ def create_app(settings=None, client=None, verifier=None, start_background: bool
                 if not ctx.bridge.find_device(v):
                     err(ValueError(f"no Echo called {v!r}"))
                 refresh = True
+            if k == "airplay_version" and v != settings.airplay_version:
+                restart_airplay = True
             setattr(settings, k, float(v) if k == "crossfade_secs" else v)
             overrides[k] = v
         ctx.db.set_setting("overrides", overrides)
+        if restart_airplay:
+            await ctx.receivers.restart_airplay(ctx.db.zones(saved_only=True))
         if refresh:
             try:
                 await ctx.bridge.refresh()

@@ -27,6 +27,17 @@ FIELDS = {"minm": "title", "asar": "artist", "asal": "album"}
 MAX_BUF = 8_000_000
 
 
+def airplay_volume_pct(raw: bytes) -> int | None:
+    """pvol is "airplay_volume,volume,lowest,highest"; airplay_volume runs -30 (min) to 0 (max), -144 = mute."""
+    try:
+        av = float(raw.decode().split(",")[0])
+    except (ValueError, IndexError, UnicodeDecodeError):
+        return None
+    if av <= -144:
+        return 0
+    return max(0, min(100, round((av + 30) / 30 * 100)))
+
+
 class MetaParser:
     """Feeds on raw pipe text; updates `meta` in place; returns True when something changed."""
 
@@ -36,6 +47,7 @@ class MetaParser:
         self.art_url = art_url
         self.buf = ""
         self.art_n = 0
+        self.on_volume = None    # callback(pct 0-100) when the phone's AirPlay slider moves
 
     def feed(self, text: str) -> bool:
         self.buf += text
@@ -63,6 +75,11 @@ class MetaParser:
             if key == "title":
                 self.meta["art"] = None          # the old cover is stale until this track's PICT
             return True
+        if typ == "ssnc" and code == "pvol" and self.on_volume:
+            pct = airplay_volume_pct(raw)
+            if pct is not None:
+                self.on_volume(pct)
+            return False
         if typ == "ssnc" and code == "PICT":
             if not raw:
                 had = self.meta.get("art") is not None

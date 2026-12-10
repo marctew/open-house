@@ -25,6 +25,8 @@ log = logging.getLogger("openhouse.player")
 IDLE_STOP_SECS = 120          # queue ran out: stop the zone after this long
 RELAUNCH_MAX = 3              # watchdog: max relaunches ...
 RELAUNCH_WINDOW = 300         # ... per 5 minutes
+CAST_VOLUME_DEBOUNCE = 0.6    # wait for the slider to settle
+CAST_VOLUME_MIN_GAP = 1.5     # between Alexa volume calls from a phone
 CAST_GRACE_SECS = 30          # Spotify/AirPlay: stop this long after the cast stops
 
 ACTIVE_STATES = ("launching", "playing", "idle")
@@ -102,6 +104,9 @@ class Player:
         self.receivers = receivers or ReceiverManager(settings)
         self.receivers.on_activity = self._receiver_activity
         self.receivers.on_meta = self._receiver_meta
+        self.receivers.on_volume = self.cast_volume
+        self._cast_vol: dict[int, int] = {}            # zone -> latest phone volume, not yet applied
+        self._cast_vol_task: dict[int, asyncio.Task] = {}
         self.sessions: dict[str, Session] = {}
         self.by_zone: dict[int, Session] = {}
         self.volumes: dict[int, int] = {}
@@ -529,6 +534,34 @@ class Player:
         return next((s for s in self.sessions.values() if s.player_device_id == device_id), None)
 
     # ================================================================= receivers (Spotify/AirPlay)
+    def cast_volume(self, kind: str, zone_id: int, pct: int) -> None:
+        """The phone's volume slider (AirPlay pvol / Spotify volume) sets the zone's Echo volume.
+
+        Ignored until the zone is actually playing that cast (the phone reports its volume on connect,
+        before the Echo starts, and we don't want a stale 100% blasting out). Debounced and rate-limited
+        so dragging the slider makes a few Alexa calls, not dozens."""
+        sess = self.by_zone.get(zone_id)
+        if not (sess and sess.state == "playing" and sess.source and getattr(sess.source, "kind", None) == kind):
+            return
+        self._cast_vol[zone_id] = pct
+        t = self._cast_vol_task.get(zone_id)
+        if t is None or t.done():
+            self._cast_vol_task[zone_id] = asyncio.create_task(self._apply_cast_volume(zone_id),
+                                                               name=f"cast-volume-{zone_id}")
+
+    async def _apply_cast_volume(self, zone_id: int) -> None:
+        await asyncio.sleep(CAST_VOLUME_DEBOUNCE)
+        while zone_id in self._cast_vol:
+            pct = self._cast_vol.pop(zone_id)
+            if pct == self.volumes.get(zone_id):
+                continue
+            try:
+                await self.set_volume(zone_id, pct)
+                log.info("zone %s volume %s%% from the phone", zone_id, pct)
+            except Exception as e:
+                log.warning("phone volume for zone %s failed: %s", zone_id, e)
+            await asyncio.sleep(CAST_VOLUME_MIN_GAP)
+
     def _receiver_meta(self, kind: str, zone_id: int) -> None:
         sess = self.by_zone.get(zone_id)
         if sess and sess.source and getattr(sess.source, "kind", None) == kind:
@@ -551,6 +584,12 @@ class Player:
             r.meta.update({k: v for k, v in meta.items() if v})
         sess = self.by_zone.get(zone_id)
         playing_this = sess and sess.source and sess.source.kind == kind
+        if event == "volume_changed" and meta.get("volume"):
+            try:   # librespot reports 0-65535 even with --volume-ctrl fixed
+                self.cast_volume(kind, zone_id, round(int(meta["volume"]) / 65535 * 100))
+            except ValueError:
+                pass
+            return
         if event in ("playing", "started", "start", "track_changed"):
             if not playing_this or sess.state not in ("launching", "playing"):
                 await self.play(zone_id, {"type": kind})

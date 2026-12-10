@@ -104,3 +104,17 @@ def test_healthz_standard(settings, fake):
     with client(settings, fake) as c:
         r = c.get("/healthz")
         assert r.status_code == 503 and r.json()["ok"] is False and "Alexa" in r.json()["error"]
+
+
+def test_airplay2_conf(settings, tmp_path):
+    from openhouse.sources.connect import ReceiverManager
+    settings.data_dir = tmp_path
+    settings.airplay_version = "2"
+    settings.shairport2_bin = "/opt/x/shairport-sync"
+    m = ReceiverManager(settings)
+    a = m._argv("airplay", {"id": 4, "name": "Lounge"})
+    conf = (tmp_path / "shairport" / "4.conf").read_text()
+    assert a[0] == "/opt/x/shairport-sync" and "airplay_device_id_offset = 4;" in conf
+    settings.airplay_version = "1"
+    a = m._argv("airplay", {"id": 4, "name": "Lounge"})
+    assert a[0] == settings.shairport_bin and "airplay_device_id_offset" not in (tmp_path / "shairport" / "4.conf").read_text()
