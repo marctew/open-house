@@ -1,0 +1,52 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to Open House",
+        "description": "Enter the address of your Open House server. An API token is only needed if Home Assistant reaches it from outside your local network.",
+        "data": {
+          "url": "Server URL",
+          "token": "API token"
+        },
+        "data_description": {
+          "url": "For example http://192.168.4.103:8790",
+          "token": "The API_TOKEN from Open House's .env. Leave blank on your local network."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Open House needs a new API token",
+        "description": "Open House at {url} refused the API token. Enter the current API_TOKEN from its .env, or leave it blank if Home Assistant is on the same local network.",
+        "data": {
+          "token": "API token"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Couldn't reach Open House at that address, or it isn't an Open House server.",
+      "invalid_auth": "Open House refused the API token.",
+      "invalid_url": "That doesn't look like an http:// or https:// address.",
+      "unknown": "Open House gave an unexpected answer. Check the Home Assistant log."
+    },
+    "abort": {
+      "already_configured": "This Open House server is already set up.",
+      "reauth_successful": "The API token has been updated."
+    }
+  },
+  "exceptions": {
+    "auth_failed": {
+      "message": "Open House refused the API token. Re-authenticate the integration."
+    },
+    "command_failed": {
+      "message": "Open House couldn't do that: {error}"
+    },
+    "unknown_source": {
+      "message": "\"{source}\" isn't an Open House radio station. Spotify and AirPlay start from your phone."
+    },
+    "no_library": {
+      "message": "There's no library queue to go back to yet. Play an album, artist or playlist first."
+    },
+    "bad_media_id": {
+      "message": "Open House can't play \"{media_id}\". Use radio:<id>, album:<id>, artist:<id>, playlist:<id>, track:<id> or an http(s) stream URL."
+    }
+  }
+}
