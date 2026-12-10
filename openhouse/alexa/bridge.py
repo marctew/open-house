@@ -538,7 +538,6 @@ class AlexaBridge:
 
     async def set_volume(self, zone: dict, level: int, member: str | None = None) -> None:
         targets = [member] if member else zone["members"]
-        for s in targets:
-            d = self.devices.get(s)
-            if d:
-                await self.client.set_volume(d, level)
+        devices = [self.devices[s] for s in targets if s in self.devices]
+        if devices:
+            await self.client.set_volumes(devices, level)

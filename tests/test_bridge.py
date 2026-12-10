@@ -213,3 +213,30 @@ async def test_slow_text_command_still_claims(bridge, db, fake, settings):
     fake.text_command = slow_say
     assert await bridge.launch(z, "s") == "dev-kitchen"
     assert claimed == [True]
+
+
+def test_set_volumes_is_one_parallel_request(settings):
+    """A zone's Echos get their volume in one Amazon behavior request, run in parallel."""
+    from types import SimpleNamespace
+
+    from openhouse.alexa.client import AlexaClient
+
+    c = AlexaClient(settings)
+    c.connected = True
+    c.login = SimpleNamespace(customer_id="CUST")
+    sent = []
+
+    class Api:
+        async def run_behavior(self, node, queue_delay=None):
+            sent.append((node, queue_delay))
+
+    c._api = lambda d: Api()
+    devs = [{"serial": "S1", "type": "T1"}, {"serial": "S2", "type": "T2", "locale": "en-US"}]
+    asyncio.run(c.set_volumes(devs, 130))
+    assert len(sent) == 1
+    node, delay = sent[0]
+    assert delay == 0 and node["@type"].endswith("ParallelNode")
+    payloads = [n["operationPayload"] for n in node["nodesToExecute"]]
+    assert [(p["deviceSerialNumber"], p["deviceType"], p["value"]) for p in payloads] == [("S1", "T1", 100), ("S2", "T2", 100)]
+    assert all(n["type"] == "Alexa.DeviceControls.Volume" for n in node["nodesToExecute"])
+    assert payloads[1]["locale"] == "en-US" and payloads[0]["customerId"] == "CUST"

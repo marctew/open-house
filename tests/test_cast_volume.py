@@ -88,3 +88,35 @@ def test_slider_still_moving_waits(settings, db, events, monkeypatch):
 
     early, calls = asyncio.run(run())
     assert early == [] and calls == [55]
+
+
+def test_zone_volume_answers_at_once_and_sends_latest(settings, db, events):
+    """Amazon slow: the API answers straight away, and a drag sends the first and last values only."""
+    z = db.upsert_zone("Upstairs", ["A", "B", "C", "D"])
+
+    class Bridge:
+        def __init__(self):
+            self.sent = []
+
+        async def set_volume(self, zone, level, member=None):
+            self.sent.append((tuple(zone["members"]), level))
+            await asyncio.sleep(0.3)
+
+        def zone_ready_in(self, serial):
+            return 0
+
+    async def run():
+        b = Bridge()
+        p = Player(settings, db, events, bridge=b)
+        loop = asyncio.get_running_loop()
+        t0 = loop.time()
+        st = await p.set_volume(z["id"], 30)
+        assert loop.time() - t0 < 0.1 and st["volume"] == 30
+        await asyncio.sleep(0.05)                 # 30 is now with Amazon
+        for v in (35, 40, 45):
+            await p.set_volume(z["id"], v)
+        await asyncio.sleep(0.8)
+        return b.sent, p.zone_state(z["id"])["volume"]
+
+    sent, vol = asyncio.run(run())
+    assert sent == [(("A", "B", "C", "D"), 30), (("A", "B", "C", "D"), 45)] and vol == 45

@@ -253,7 +253,8 @@ class OpenHouseClient:
                     raise OpenHouseConnectionError(f"{path} answered {resp.content_type}, not JSON")
                 return await resp.json()
         except (aiohttp.ClientError, TimeoutError) as err:
-            raise OpenHouseConnectionError(f"{method} {path}: {err or type(err).__name__}") from err
+            why = str(err) or ("no answer in 15 s" if isinstance(err, TimeoutError) else type(err).__name__)
+            raise OpenHouseConnectionError(f"{method} {path}: {why}") from err
 
     async def _get(self, path: str, **params: Any) -> Any:
         return await self._request("GET", path, params=params or None)

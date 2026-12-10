@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 
 from openhouse.api.app import create_app
@@ -94,4 +95,5 @@ async def test_mqtt_discovery_and_commands(settings, fake):
     state = json.loads(m.client.pub[f"openhouse/zone/{z['id']}/state"])
     assert state["state"] == "stopped" and state["playing"] is False
     await m.handle(f"openhouse/zone/{z['id']}/cmd/volume", "42")
+    await asyncio.sleep(0.05)                       # zone volume goes to Amazon in the background
     assert ("volume", "G8M2DB054237065H", 42) in fake.calls

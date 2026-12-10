@@ -173,7 +173,16 @@ class OpenHouseZonePlayer(CoordinatorEntity[OpenHouseCoordinator], MediaPlayerEn
             return []
         dev_reg, ent_reg = dr.async_get(self.hass), er.async_get(self.hass)
         by_serial: dict[str, str] = {}
-        for device in dev_reg.devices.values():
+        seen: set[str] = set()
+        devices = []
+        for entry in self.hass.config_entries.async_entries():
+            if entry.domain == DOMAIN:
+                continue
+            for device in dr.async_entries_for_config_entry(dev_reg, entry.entry_id):
+                if device.id not in seen:
+                    seen.add(device.id)
+                    devices.append(device)
+        for device in devices:
             keys = {device.serial_number, *(ident[1] for ident in device.identifiers if len(ident) > 1)}
             for serial in serials:
                 if serial in keys and serial not in by_serial:

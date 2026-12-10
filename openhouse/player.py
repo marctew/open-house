@@ -108,6 +108,8 @@ class Player:
         self.receivers.on_volume = self.cast_volume
         self._cast_vol: dict[int, int] = {}            # zone -> latest phone volume, not yet applied
         self._cast_vol_at: dict[int, float] = {}       # zone -> when the phone last moved it
+        self._zone_vol: dict[int, int] = {}            # zone -> volume waiting to go to Amazon
+        self._zone_vol_task: dict[int, asyncio.Task] = {}
         self._cast_vol_task: dict[int, asyncio.Task] = {}
         self.sessions: dict[str, Session] = {}
         self.by_zone: dict[int, Session] = {}
@@ -476,8 +478,18 @@ class Player:
         return []
 
     async def set_volume(self, zone_id: int, level: int, member: str | None = None) -> dict:
+        """A whole-zone volume answers at once and is sent to Amazon in the background (one request
+        for all the zone's Echos); moves made while Amazon is answering collapse into the latest one.
+        A single member's volume is still sent before answering."""
         zone = self.zone(zone_id)
-        await self.bridge.set_volume(zone, level, member)
+        if member:
+            await self.bridge.set_volume(zone, level, member)
+        else:
+            self._zone_vol[zone_id] = level
+            t = self._zone_vol_task.get(zone_id)
+            if t is None or t.done():
+                self._zone_vol_task[zone_id] = asyncio.create_task(self._send_zone_volume(zone_id),
+                                                                   name=f"zone-volume-{zone_id}")
         for m in ([member] if member else zone["members"]):
             self.db.set_setting(f"vol:{m}", level)
         if not member:
@@ -485,6 +497,18 @@ class Player:
             self.db.exec("UPDATE zones SET volume=? WHERE id=?", (level, zone_id))
         self.events.publish("zone_state", **self.zone_state(zone_id))
         return self.zone_state(zone_id)
+
+    async def _send_zone_volume(self, zone_id: int) -> None:
+        while zone_id in self._zone_vol:
+            level = self._zone_vol.pop(zone_id)
+            zone = self.db.zone(zone_id)
+            if not zone or not self.bridge:
+                return
+            try:
+                await self.bridge.set_volume(zone, level)
+            except Exception as e:
+                log.warning("volume for zone %s failed: %s", zone_id, e)
+                self.events.error("volume", str(e), zone=zone.get("name"))
 
     # ================================================================= source end / idle
     def _on_source_end(self, sess: Session) -> None:

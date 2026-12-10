@@ -111,6 +111,11 @@ class FakeAlexa:
     async def set_volume(self, device, level):
         self.calls.append(("volume", device["serial"], level))
 
+    async def set_volumes(self, devices, level):
+        if len(devices) == 1:                       # as the real client: one Echo, plain call
+            return await self.set_volume(devices[0], level)
+        self.calls.append(("volumes", tuple(d["serial"] for d in devices), level))
+
     # helpers for tests
     def pointed(self):
         d = next(x for x in self.room["defaults"] if x["defaultType"] == "AUDIO")
