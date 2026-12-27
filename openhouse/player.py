@@ -108,7 +108,7 @@ class Player:
         self.receivers.on_volume = self.cast_volume
         self._cast_vol: dict[int, int] = {}            # zone -> latest phone volume, not yet applied
         self._cast_vol_at: dict[int, float] = {}       # zone -> when the phone last moved it
-        self._zone_vol: dict[int, int] = {}            # zone -> volume waiting to go to Amazon
+        self._zone_vol: dict[int, tuple[int, dict[str, int]]] = {}   # zone -> (volume, each Echo's) to send
         self._zone_vol_task: dict[int, asyncio.Task] = {}
         self._cast_vol_task: dict[int, asyncio.Task] = {}
         self.sessions: dict[str, Session] = {}
@@ -499,32 +499,64 @@ class Player:
     async def set_volume(self, zone_id: int, level: int, member: str | None = None) -> dict:
         """A whole-zone volume answers at once and is sent to Amazon in the background (one request
         for all the zone's Echos); moves made while Amazon is answering collapse into the latest one.
+        Its Echos all move by the same proportion, so one set louder than the others stays louder.
         A single member's volume is still sent before answering."""
         zone = self.zone(zone_id)
         if member:
             await self.bridge.set_volume(zone, level, member)
+            levels = {member: level}
         else:
-            self._zone_vol[zone_id] = level
+            levels = self._zone_levels(zone, level)
+            self._zone_vol[zone_id] = (level, levels)
             t = self._zone_vol_task.get(zone_id)
             if t is None or t.done():
                 self._zone_vol_task[zone_id] = asyncio.create_task(self._send_zone_volume(zone_id),
                                                                    name=f"zone-volume-{zone_id}")
-        for m in ([member] if member else zone["members"]):
-            self.db.set_setting(f"vol:{m}", level)
+        for m, v in levels.items():
+            self.db.set_setting(f"vol:{m}", v)
         if not member:
             self.volumes[zone_id] = level
             self.db.exec("UPDATE zones SET volume=? WHERE id=?", (level, zone_id))
         self.events.publish("zone_state", **self.zone_state(zone_id))
         return self.zone_state(zone_id)
 
+    def _zone_levels(self, zone: dict, level: int) -> dict[str, int]:
+        """What each Echo goes to when the zone goes to `level`: its share of the zone's volume.
+
+        The shares are kept (with the volume each one gave), so a zone turned down to 0, or up until an
+        Echo hits 100, gets its balance back. An Echo changed since then gets a new share from where it is
+        now, or simply the zone's volume when there's nothing to measure against (the zone is at 0)."""
+        members = zone["members"]
+        if len(members) == 1:                       # one Echo: the zone's volume is its volume
+            return {members[0]: level}
+        key = f"balance:{zone['id']}"
+        kept = self.db.get_setting(key) or {}       # Echo -> [share, the volume that gave it]
+        now = self.zone_state(zone["id"])
+        vols = {m: v for m, v in now["member_volumes"].items() if v is not None}
+        changed = [m for m in vols if m not in kept or kept[m][1] != vols[m]]
+        base = now["volume"]
+        if changed and base is not None and not min(vols.values()) <= base <= max(vols.values()):
+            # The Echos were moved from other zones and the zone's number no longer describes them.
+            base, changed = sum(vols.values()) / len(vols), list(vols)
+        shares = {m: kept[m][0] if m in kept and m not in changed
+                  else vols[m] / base if m in vols and base else 1.0 for m in members}
+        if not any(shares.values()):                # every Echo turned down to 0 on its own
+            shares = dict.fromkeys(members, 1.0)
+        levels = {m: max(0, min(100, round(level * s))) for m, s in shares.items()}
+        self.db.set_setting(key, {m: [shares[m], levels[m]] for m in members})
+        return levels
+
     async def _send_zone_volume(self, zone_id: int) -> None:
         while zone_id in self._zone_vol:
-            level = self._zone_vol.pop(zone_id)
+            level, levels = self._zone_vol.pop(zone_id)
             zone = self.db.zone(zone_id)
             if not zone or not self.bridge:
                 return
             try:
-                await self.bridge.set_volume(zone, level)
+                if set(levels.values()) == {level}:
+                    await self.bridge.set_volume(zone, level)
+                else:
+                    await self.bridge.set_volumes(levels)
             except Exception as e:
                 log.warning("volume for zone %s failed: %s", zone_id, e)
                 self.events.error("volume", str(e), zone=zone.get("name"))

@@ -69,6 +69,20 @@ async def test_member_volumes(settings, fake):
         assert st["member_volumes"] == {members[0]: 25, members[1]: 40}
 
 
+async def test_zone_volume_keeps_the_balance_in_one_request(settings, fake):
+    with client(settings, fake) as c:
+        ctx = c.app.state.ctx
+        await ctx.bridge.refresh()
+        a, b = [d["serial"] for d in ctx.bridge.speakers()][:2]
+        z = c.post("/api/zones", json={"name": "Pair", "members": [a, b]}).json()
+        a, b = z["members"]
+        await ctx.player.set_volume(z["id"], 40)
+        await ctx.player.set_volume(z["id"], 60, member=a)
+        await ctx.player.set_volume(z["id"], 20)
+        await ctx.player._zone_vol_task[z["id"]]
+        assert fake.calls[-1] == ("volumes", (a, b), [30, 20])
+
+
 def test_clashes_and_alexa_off(settings, fake):
     with client(settings, fake) as c:
         assert c.post("/api/alexa/relogin").status_code == 409      # ALEXA_ENABLED=false in tests

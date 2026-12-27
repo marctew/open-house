@@ -113,7 +113,7 @@ class FakeAlexa:
 
     async def set_volumes(self, devices, level):
         if len(devices) == 1:                       # as the real client: one Echo, plain call
-            return await self.set_volume(devices[0], level)
+            return await self.set_volume(devices[0], level[0] if isinstance(level, list) else level)
         self.calls.append(("volumes", tuple(d["serial"] for d in devices), level))
 
     # helpers for tests

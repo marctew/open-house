@@ -248,10 +248,12 @@ class AlexaClient:
         await self._call("set_volume", self._api(device).set_volume, max(0, min(100, level)) / 100,
                          queue_delay=0)
 
-    async def set_volumes(self, devices: list[dict], level: int) -> None:
-        """Set several Echos in ONE Amazon request (a parallel behavior), not one call per Echo."""
+    async def set_volumes(self, devices: list[dict], level: int | list[int]) -> None:
+        """Set several Echos in ONE Amazon request (a parallel behavior), not one call per Echo.
+        `level` is one volume for them all, or a list with one for each."""
+        levels = level if isinstance(level, list) else [level] * len(devices)
         if len(devices) == 1:
-            return await self.set_volume(devices[0], level)
+            return await self.set_volume(devices[0], levels[0])
         await self._ready()
         nodes = [{
             "@type": "com.amazon.alexa.behaviors.model.OpaquePayloadOperationNode",
@@ -261,8 +263,8 @@ class AlexaClient:
                 "deviceSerialNumber": d["serial"],
                 "locale": d.get("locale") or "en-GB",
                 "customerId": self.login.customer_id,
-                "value": max(0, min(100, level)),
+                "value": max(0, min(100, lv)),
             },
-        } for d in devices]
+        } for d, lv in zip(devices, levels, strict=True)]
         parallel = {"@type": "com.amazon.alexa.behaviors.model.ParallelNode", "nodesToExecute": nodes}
         await self._call("set_volume", self._api(devices[0]).run_behavior, parallel, queue_delay=0)

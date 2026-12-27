@@ -240,3 +240,6 @@ def test_set_volumes_is_one_parallel_request(settings):
     assert [(p["deviceSerialNumber"], p["deviceType"], p["value"]) for p in payloads] == [("S1", "T1", 100), ("S2", "T2", 100)]
     assert all(n["type"] == "Alexa.DeviceControls.Volume" for n in node["nodesToExecute"])
     assert payloads[1]["locale"] == "en-US" and payloads[0]["customerId"] == "CUST"
+    asyncio.run(c.set_volumes(devs, [60, 40]))                    # each Echo its own volume, still one request
+    assert len(sent) == 2
+    assert [n["operationPayload"]["value"] for n in sent[1][0]["nodesToExecute"]] == [60, 40]

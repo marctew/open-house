@@ -65,7 +65,7 @@ const S = {
   stats: null,           // /api/library/stats
   scan: null,            // last library_scan event / progress
   expanded: new Set(),   // zone ids with member sliders open
-  interacting: false,    // a slider is being dragged: hold re-renders
+  interacting: false,    // the slider being dragged, if any: hold re-renders
   pendingRender: false,
   dismissedError: localStorage.getItem('oh.dismissedError') || '',
   lib: { mode: 'albums', letter: '', albums: [], offset: 0, done: false, loading: false, q: '' },
@@ -495,8 +495,9 @@ async function loadMemberVols(zoneId) {
 function syncMemberSliders(zoneId) {
   const card = $(`.zone[data-zid="${zoneId}"]`);
   const z = S.zones.find((x) => x.id === zoneId);
-  if (!card || !z || S.interacting) return;
+  if (!card || !z) return;
   $$('[data-mvol]', card).forEach((inp) => {
+    if (inp === S.interacting) return;   // the one being dragged
     const v = memberVol(z, inp.dataset.mvol);
     inp.value = v; inp.style.setProperty('--p', `${v}%`); inp.nextElementSibling.textContent = v;
   });
@@ -525,9 +526,7 @@ function bindZoneCard(card) {
   };
   bindSlider($('[data-vol]', card), (v) => {
     $('[data-volval]', card).textContent = v;
-    // the group volume sets every Echo in the zone
-    const zz = z(); S.memberVols[zz.id] = Object.fromEntries(zz.members.map((m) => [m, v]));
-    $$('[data-mvol]', card).forEach((inp) => { inp.value = v; inp.style.setProperty('--p', `${v}%`); inp.nextElementSibling.textContent = v; });
+    // the server moves every Echo in the zone by the same proportion; zone_state brings back where each one went
     sendVol(v);
   });
   $$('[data-mvol]', card).forEach((inp) => bindSlider(inp, (v) => {
@@ -539,7 +538,7 @@ function bindZoneCard(card) {
 
 // Range input: live fill, hold re-renders while dragging.
 function bindSlider(inp, onValue) {
-  const start = () => { S.interacting = true; };
+  const start = () => { S.interacting = inp; };
   const end = () => { S.interacting = false; if (S.pendingRender) { S.pendingRender = false; setTimeout(renderHomeSoon, 500); } };
   inp.addEventListener('pointerdown', start);
   inp.addEventListener('pointerup', end);

@@ -541,3 +541,9 @@ class AlexaBridge:
         devices = [self.devices[s] for s in targets if s in self.devices]
         if devices:
             await self.client.set_volumes(devices, level)
+
+    async def set_volumes(self, levels: dict[str, int]) -> None:
+        """Each Echo (by serial) to its own volume, still in one Amazon request."""
+        levels = {s: v for s, v in levels.items() if s in self.devices}
+        if levels:
+            await self.client.set_volumes([self.devices[s] for s in levels], list(levels.values()))
