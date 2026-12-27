@@ -526,7 +526,7 @@ function bindZoneCard(card) {
   };
   bindSlider($('[data-vol]', card), (v) => {
     $('[data-volval]', card).textContent = v;
-    // the server moves every Echo in the zone by the same proportion; zone_state brings back where each one went
+    // the server moves every Echo in the zone, keeping their balance; zone_state brings back where each one went
     sendVol(v);
   });
   $$('[data-mvol]', card).forEach((inp) => bindSlider(inp, (v) => {

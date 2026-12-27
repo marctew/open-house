@@ -45,8 +45,26 @@ def play(settings, db, events):
 
 def test_a_louder_echo_stays_louder(play):
     seen, sent = play((40, None), (60, "KITCHEN"), (20, None), (50, None))
-    assert seen == [(40, 40), (60, 40), (30, 20), (75, 50)]
-    assert sent[-1] == {"KITCHEN": 75, "LOUNGE": 50}      # one request, each Echo its own volume
+    assert seen == [(40, 40), (60, 40), (30, 20), (70, 50)]
+    assert sent[-1] == {"KITCHEN": 70, "LOUNGE": 50}      # one request, each Echo its own volume
+
+
+def test_a_small_move_up_from_quiet_never_blasts_a_louder_echo(play):
+    seen, _ = play((5, None), (50, "KITCHEN"), (15, None), (30, None), (15, None), (5, None))
+    assert seen[1:] == [(50, 5), (60, 15), (75, 30), (60, 15), (50, 5)]      # not 100 at 15
+
+
+def test_no_echo_rises_more_than_its_zone():
+    from openhouse.player import _follow
+    for zone in range(1, 101):
+        for own in range(101):
+            prev = _follow(0, zone, own)
+            assert prev == 0 and _follow(zone, zone, own) == own
+            for level in range(1, 101):
+                v = _follow(level, zone, own)
+                assert prev <= v <= 100
+                assert level <= zone or v - own <= level - zone
+                prev = v
 
 
 def test_a_zone_at_0_comes_back_with_its_balance(play):

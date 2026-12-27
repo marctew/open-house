@@ -96,6 +96,15 @@ def session_id_from_token(token: str | None) -> str | None:
     return None
 
 
+def _follow(level: int, zone: float, own: float) -> int:
+    """An Echo's volume when its zone goes to `level`, given it was at `own` with the zone at `zone`. Down, it
+    falls in proportion. Up, it rises in proportion too, but never by more than the zone does: from a quiet zone,
+    proportion alone would send a louder Echo from 50 to 100 on a small move."""
+    share = own / zone
+    v = level * share if level <= zone else own + min(share, 1) * (level - zone)
+    return max(0, min(100, round(v)))
+
+
 class Player:
     def __init__(self, settings, db, events, bridge, receivers: ReceiverManager | None = None) -> None:
         self.s = settings
@@ -499,7 +508,7 @@ class Player:
     async def set_volume(self, zone_id: int, level: int, member: str | None = None) -> dict:
         """A whole-zone volume answers at once and is sent to Amazon in the background (one request
         for all the zone's Echos); moves made while Amazon is answering collapse into the latest one.
-        Its Echos all move by the same proportion, so one set louder than the others stays louder.
+        Its Echos keep their balance, so one set louder than the others stays louder (_zone_levels).
         A single member's volume is still sent before answering."""
         zone = self.zone(zone_id)
         if member:
@@ -521,29 +530,31 @@ class Player:
         return self.zone_state(zone_id)
 
     def _zone_levels(self, zone: dict, level: int) -> dict[str, int]:
-        """What each Echo goes to when the zone goes to `level`: its share of the zone's volume.
+        """What each Echo goes to when the zone goes to `level`, keeping the balance between them (_follow).
 
-        The shares are kept (with the volume each one gave), so a zone turned down to 0, or up until an
-        Echo hits 100, gets its balance back. An Echo changed since then gets a new share from where it is
-        now, or simply the zone's volume when there's nothing to measure against (the zone is at 0)."""
+        Each Echo's anchor is kept (the zone's volume and its own when it was last set, with the volume that
+        gave), so a zone turned down to 0, or up until an Echo hits 100, gets its balance back. An Echo changed
+        since then gets a new anchor from where it is now, or simply the zone's volume when there's nothing to
+        measure against (the zone is at 0)."""
         members = zone["members"]
         if len(members) == 1:                       # one Echo: the zone's volume is its volume
             return {members[0]: level}
+        same = [100, 100]                           # the anchor of an Echo that just takes the zone's volume
         key = f"balance:{zone['id']}"
-        kept = self.db.get_setting(key) or {}       # Echo -> [share, the volume that gave it]
+        kept = self.db.get_setting(key) or {}       # Echo -> [zone's volume, its own, the volume last given]
         now = self.zone_state(zone["id"])
         vols = {m: v for m, v in now["member_volumes"].items() if v is not None}
-        changed = [m for m in vols if m not in kept or kept[m][1] != vols[m]]
+        changed = [m for m in vols if m not in kept or kept[m][2] != vols[m]]
         base = now["volume"]
         if changed and base is not None and not min(vols.values()) <= base <= max(vols.values()):
             # The Echos were moved from other zones and the zone's number no longer describes them.
             base, changed = sum(vols.values()) / len(vols), list(vols)
-        shares = {m: kept[m][0] if m in kept and m not in changed
-                  else vols[m] / base if m in vols and base else 1.0 for m in members}
-        if not any(shares.values()):                # every Echo turned down to 0 on its own
-            shares = dict.fromkeys(members, 1.0)
-        levels = {m: max(0, min(100, round(level * s))) for m, s in shares.items()}
-        self.db.set_setting(key, {m: [shares[m], levels[m]] for m in members})
+        anchors = {m: kept[m][:2] if m in kept and m not in changed
+                   else [base, vols[m]] if m in vols and base else same for m in members}
+        if not any(own for _, own in anchors.values()):     # every Echo turned down to 0 on its own
+            anchors = dict.fromkeys(members, same)
+        levels = {m: _follow(level, *anchors[m]) for m in members}
+        self.db.set_setting(key, {m: [*anchors[m], levels[m]] for m in members})
         return levels
 
     async def _send_zone_volume(self, zone_id: int) -> None:
