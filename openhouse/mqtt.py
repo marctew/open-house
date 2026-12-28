@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 
 log = logging.getLogger("openhouse.mqtt")
 
+RETRY_SECS = 10
 LIBRARY_OPTION = "Library (last played)"
 SLEEP = {"Off": {}, "15 minutes": {"minutes": 15}, "30 minutes": {"minutes": 30}, "1 hour": {"minutes": 60},
          "End of album": {"after": "album"}, "End of song": {"after": "track"}}
@@ -198,7 +199,7 @@ class MqttBridge:
 
     # ---- main loop ------------------------------------------------------------
     async def run(self) -> None:
-        import aiomqtt
+        import aiomqtt          # du-ok: Open House is asyncio throughout; du_mqtt.py runs in a thread
 
         q = self.ctx.events.subscribe()
         while True:
@@ -214,23 +215,33 @@ class MqttBridge:
                     await self.discovery()
                     await self._pub(f"{self.p}/alexa", self.ctx.bridge.status_dict())
                     await self._pub(f"{self.p}/last_error", self.ctx.events.last_error or {})
-                    listener = asyncio.create_task(self._listen(client))
+                    # Only listening notices the broker go, so whichever stops first ends this connection.
+                    jobs = [asyncio.create_task(self._listen(client)), asyncio.create_task(self._tell(q))]
                     try:
-                        while True:
-                            ev = await q.get()
-                            await self._on_event(ev)
+                        done, _ = await asyncio.wait(jobs, return_when=asyncio.FIRST_COMPLETED)
+                        for job in done:
+                            job.result()
                     finally:
-                        listener.cancel()
+                        for job in jobs:
+                            job.cancel()
+                        await asyncio.gather(*jobs, return_exceptions=True)
             except asyncio.CancelledError:
                 self.ctx.events.unsubscribe(q)
                 raise
             except Exception as e:
-                log.warning("mqtt: %s; reconnecting in 10s", e)
+                log.warning("mqtt: %s; reconnecting in %ss", e, RETRY_SECS)
             self.client = None
-            await asyncio.sleep(10)
+            await asyncio.sleep(RETRY_SECS)
+
+    async def _tell(self, q) -> None:
+        while True:
+            await self._on_event(await q.get())
 
     async def _listen(self, client) -> None:
         async for msg in client.messages:
+            if msg.retain:                  # an old command the broker kept: it would run again at every reconnect
+                log.warning("mqtt: ignored an old command kept on %s", msg.topic)
+                continue
             await self.handle(str(msg.topic), msg.payload.decode(errors="replace") if msg.payload else "")
 
     async def _on_event(self, ev: dict) -> None:

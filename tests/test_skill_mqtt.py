@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from types import SimpleNamespace
 
 from openhouse.api.app import create_app
 from openhouse.mqtt import LIBRARY_OPTION, MqttBridge
@@ -97,6 +98,72 @@ async def test_mqtt_discovery_and_commands(settings, fake):
     await m.handle(f"openhouse/zone/{z['id']}/cmd/volume", "42")
     await asyncio.sleep(0.05)                       # zone volume goes to Amazon in the background
     assert ("volume", "G8M2DB054237065H", 42) in fake.calls
+
+
+async def test_an_old_command_kept_by_the_broker_is_ignored(settings, fake):
+    """A retained command arrives again at every reconnect, so one stray "play" would start music each time."""
+    settings.mqtt_host = "broker"
+    app = create_app(settings, client=fake, start_background=False)
+    ctx = app.state.ctx
+    await ctx.bridge.refresh()
+    z = ctx.db.upsert_zone("Kitchen", ["G8M2DB054237065H"])["id"]
+    m = MqttBridge(settings, ctx)
+
+    class Client:
+        def __init__(self, *msgs):
+            self.messages = self._each(msgs)
+
+        async def _each(self, msgs):
+            for payload, retain in msgs:
+                yield SimpleNamespace(topic=f"openhouse/zone/{z}/cmd/volume", payload=payload, retain=retain)
+
+    for payload, retain in ((b"90", True), (b"42", False)):       # apart: volumes close together become one
+        await m._listen(Client((payload, retain)))
+        await asyncio.sleep(0.05)
+    assert [c for c in fake.calls if c[0] == "volume"] == [("volume", "G8M2DB054237065H", 42)]
+
+
+async def test_a_dropped_broker_is_noticed_while_nothing_is_happening(settings, fake, monkeypatch):
+    """The loop sat waiting for the next event, so Home Assistant said offline until something played."""
+    import aiomqtt
+    from openhouse import mqtt
+    settings.mqtt_host = "broker"
+    ctx = create_app(settings, client=fake, start_background=False).state.ctx
+    connected, twice = [], asyncio.Event()
+
+    class Client(FakeMqtt):
+        def __init__(self, *a, **kw):
+            super().__init__()
+            self.messages = self._drop()
+
+        async def __aenter__(self):
+            connected.append(self)
+            if len(connected) == 2:
+                twice.set()
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def subscribe(self, topic):
+            pass
+
+        async def _drop(self):
+            if len(connected) > 1:
+                await asyncio.sleep(60)                 # the second connection holds
+            raise aiomqtt.MqttError("Disconnected during message iteration")
+            yield
+
+    monkeypatch.setattr(aiomqtt, "Client", Client)
+    monkeypatch.setattr(mqtt, "RETRY_SECS", 0.01, raising=False)
+    job = asyncio.create_task(MqttBridge(settings, ctx).run())
+    try:
+        await asyncio.wait_for(twice.wait(), 2)
+        await asyncio.sleep(0.05)
+        assert connected[1].pub["openhouse/status"] == "online"
+    finally:
+        job.cancel()
+        await asyncio.gather(job, return_exceptions=True)
 
 
 async def test_mqtt_sleep_timer(settings, fake, music):
