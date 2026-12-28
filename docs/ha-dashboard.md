@@ -8,7 +8,7 @@ Each **saved** zone then shows up under the **Open House** device as:
 | `select.open_house_<zone>_source` | "Library (last played)", each radio station, Spotify/AirPlay when enabled |
 | `button.open_house_<zone>_play` / `_stop` / `_next` / `_previous` | Transport |
 | `number.open_house_<zone>_volume` | 0–100, the whole zone |
-| `select.open_house_<zone>_sleep` | Off, 15 minutes, 30 minutes, 1 hour, End of album, End of song |
+| `select.open_house_<zone>_stop_in` | Off, 15 minutes, 30 minutes, 1 hour, End of album, End of song |
 | `sensor.open_house_<zone>_now_playing` | Title. Attributes: artist, album, `entity_picture`, state, source, error, members |
 | `binary_sensor.open_house_<zone>_playing` | On while playing |
 | `binary_sensor.open_house_alexa_connected`, `sensor.open_house_last_error` | Health. Good for ControlRoom too |

@@ -88,6 +88,7 @@ class AlexaBridge:
         self.status = BridgeStatus()
         self.devices: dict[str, dict] = {}        # serial -> device (Echos and WHA groups)
         self.music_groups: dict[str, dict] = {}   # serial -> group
+        self.groups_guessed = False               # Amazon wouldn't give the group list: see _groups()
         self.room_groups: list[dict] = []
         self.launch_lock = asyncio.Lock()
         self.pointed: dict[str, str] = {}      # room groupId -> music group serial, for groups we pointed
@@ -146,7 +147,7 @@ class AlexaBridge:
     # =================================================================== discovery
     async def refresh(self) -> None:
         devices = await self.client.devices()
-        groups = await self.client.music_groups()
+        groups = await self._groups(devices)
         rooms = await self.client.room_groups()
         self.status.connected = True
         self.music_groups = {g["serial"]: g for g in groups if g.get("serial")}
@@ -167,13 +168,13 @@ class AlexaBridge:
                      "multiroom_capable=excluded.multiroom_capable, members_json=excluded.members_json, "
                      "last_seen=excluded.last_seen", rows)
         for g in groups:
-            ours = g["name"].startswith(OURS_PREFIX)
+            ours = (g["name"] or "").startswith(OURS_PREFIX)
             self.db.exec("INSERT INTO alexa_groups(serial,name,members_json,ours,created_at) VALUES (?,?,?,?,?) "
                          "ON CONFLICT(serial) DO UPDATE SET name=excluded.name, members_json=excluded.members_json",
                          (g["serial"], g["name"], json.dumps(g["members"]), int(ours), None))
         live = set(self.music_groups)
         for row in self.db.all("SELECT serial FROM alexa_groups"):
-            if row["serial"] not in live:
+            if row["serial"] not in live and not self.groups_guessed:
                 self.db.exec("DELETE FROM alexa_groups WHERE serial=?", (row["serial"],))
                 self.db.exec("UPDATE zones SET alexa_group_serial=NULL WHERE alexa_group_serial=?", (row["serial"],))
         self.room_groups = rooms
@@ -181,10 +182,31 @@ class AlexaBridge:
         self.pointed = {g["groupId"]: _audio_default(g) for g in rooms
                         if g.get("groupId") in backed_up and _audio_mode(g) == "ON"}
         self._resolve_trigger()
+        if self.groups_guessed:
+            self.status.notes.append("Amazon isn't answering for its group list, so the groups come from the Echo list "
+                                     "instead. Zones that have a group play as usual.")
         self.status.last_refresh = now
         self.status.last_error = None
         self.events.publish("alexa", **self.status_dict())
         self.events.publish("devices")
+
+    async def _groups(self, devices: list[dict]) -> list[dict]:
+        """The music groups. When Amazon won't give the list, read them from the Echo list, which has each group as a
+        device with its members, or failing that use the ones we knew: without the Echos loaded nothing can play."""
+        try:
+            groups = await self.client.music_groups()
+        except AlexaLoginRequired:
+            raise
+        except AlexaError as e:
+            if not self.groups_guessed:
+                self.events.error("alexa.groups", str(e))
+            self.groups_guessed = True
+            groups = [{"serial": d["serial"], "name": d["name"] or "", "members": sorted(d["members"]), "category": None}
+                      for d in devices if d.get("family") == "WHA" and d.get("serial") and d.get("members")]
+            return groups or [{"serial": r["serial"], "name": r["name"] or "", "members": json.loads(r["members_json"]),
+                               "category": None} for r in self.db.all("SELECT * FROM alexa_groups")]
+        self.groups_guessed = False
+        return groups
 
     def _resolve_trigger(self) -> None:
         st = self.status
@@ -329,6 +351,8 @@ class AlexaBridge:
 
     async def gc_zones(self) -> list[str]:
         """Delete our own music groups that no saved zone uses and that weren't used for zone_gc_days."""
+        if self.groups_guessed:
+            return []              # never delete on a list we had to work out
         cutoff = time.time() - self.s.zone_gc_days * 86400
         saved = {z["alexa_group_serial"] for z in self.db.zones(saved_only=True)}
         gone = []

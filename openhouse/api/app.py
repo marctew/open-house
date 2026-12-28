@@ -33,6 +33,7 @@ from . import pages
 from .access import Access
 
 log = logging.getLogger("openhouse.api")
+ECHOS_TOO_OLD = 3600        # seconds: the list is read every 15 minutes, so four misses
 WEB = Path(__file__).resolve().parent.parent / "web"
 
 
@@ -186,6 +187,8 @@ def create_app(settings=None, client=None, verifier=None, start_background: bool
         out = {"ok": True, "busy": busy, "alexa": ctx.bridge.status.connected, "sessions": len(_playing())}
         if settings.alexa_enabled and not ctx.bridge.status.connected:
             out.update(ok=False, error="Not connected to Alexa (see Settings).")
+        elif settings.alexa_enabled and time.time() - (ctx.bridge.status.last_refresh or 0) > ECHOS_TOO_OLD:
+            out.update(ok=False, error="Couldn't get the list of Echos from Amazon (see Settings).")
         return JSONResponse(out, status_code=200 if out["ok"] else 503)
 
     @app.get("/api/v1/meta")

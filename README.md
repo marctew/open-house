@@ -108,7 +108,7 @@ the media browser: see [`docs/home-assistant.md`](docs/home-assistant.md). The M
 alongside it.
 
 Set `MQTT_HOST` (and the user and password). Each saved zone gets `select.open_house_<zone>_source`,
-`button.…_play/_stop/_next/_previous`, `number.…_volume`, `select.…_sleep` (15 minutes to 1 hour, or the end of
+`button.…_play/_stop/_next/_previous`, `number.…_volume`, `select.…_stop_in` (15 minutes to 1 hour, or the end of
 the album or song), `sensor.…_now_playing` (title, artist, album and
 `entity_picture` as attributes) and `binary_sensor.…_playing`. There are also
 `binary_sensor.open_house_alexa_connected` and `sensor.open_house_last_error`. For scripts, publishing a full

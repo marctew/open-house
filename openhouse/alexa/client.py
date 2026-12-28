@@ -70,6 +70,7 @@ class AlexaClient:
         self.last_login_attempt = 0.0
         self.last_error: str | None = None
         self._login_lock = asyncio.Lock()
+        self._groups_answer: str | None = None      # what Amazon said when it wouldn't list the groups; asked once
         # Amazon call health over the last hour, for the status page / HA
         self.stats: dict = {"calls": 0, "slow": 0, "timeouts": 0, "throttled": 0, "last_problem": None,
                             "window_start": time.time()}
@@ -194,11 +195,33 @@ class AlexaClient:
         await self._ready()
         raw = await self._call("get_multiroom_music_groups", AlexaAPI.get_multiroom_music_groups, self.login)
         if raw is None:
-            raise AlexaError("get_multiroom_music_groups returned nothing")
+            raise AlexaError(f"get_multiroom_music_groups returned nothing ({await self._why_no_groups()})")
         return [{"serial": g.get("id"), "name": g.get("name"),
                  "members": sorted(m.get("dsn") for m in g.get("members") or []),
                  "member_types": {m.get("dsn"): m.get("deviceType") for m in g.get("members") or []},
                  "category": g.get("mrmCategory")} for g in raw]
+
+    async def _why_no_groups(self) -> str:
+        """alexapy only says None. Ask once more and say what came back: the status and the shape, never the contents."""
+        from alexapy import AlexaAPI
+
+        if self._groups_answer is None:
+            try:
+                r = await self._call("groups check", AlexaAPI._multiroom_group_request, "get", self.login,
+                                     "/api/wholeHomeAudio/v1/groups")
+                if r is None:
+                    self._groups_answer = "refused"
+                else:
+                    self._groups_answer = f"HTTP {r.status} {r.content_type}"
+                    if "json" in (r.content_type or ""):
+                        body = await r.json(content_type=None)
+                        self._groups_answer += ", " + (", ".join(f"{k}: {type(v).__name__}" for k, v in list(body.items())[:5])
+                                                       if isinstance(body, dict) else type(body).__name__)
+            except AlexaLoginRequired:
+                raise
+            except Exception as e:
+                self._groups_answer = type(e).__name__
+        return self._groups_answer
 
     async def room_groups(self) -> list[dict]:
         from alexapy import AlexaAPI
