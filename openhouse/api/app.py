@@ -1,12 +1,11 @@
 """FastAPI app: REST API, SSE, stream endpoint, skill endpoint and the web UI (spec 4.2, 4.6, 4.8).
 
 Public through the Cloudflare tunnel: /stream/*, /skill, /art/*, /static/art.png, /healthz.
-Everything else is LAN-only, or needs `Authorization: Bearer $API_TOKEN` (spec 4.8).
+Everything else is for home, or needs an API token (spec 4.8): see access.py.
 """
 from __future__ import annotations
 
 import asyncio
-import ipaddress
 import json
 import logging
 import logging.handlers
@@ -15,7 +14,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Body, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from .. import config as config_mod
@@ -30,10 +29,11 @@ from ..skill import handler as skill_handler
 from ..skill.verify import Verifier, VerificationError
 from ..sources.connect import ReceiverManager
 from ..stream.engine import FORMATS
+from . import pages
+from .access import Access
 
 log = logging.getLogger("openhouse.api")
 WEB = Path(__file__).resolve().parent.parent / "web"
-PUBLIC_PREFIXES = ("/stream/", "/skill", "/art/", "/static/art.png", "/healthz")
 
 
 def setup_logging(settings) -> logging.Logger:
@@ -154,26 +154,19 @@ def create_app(settings=None, client=None, verifier=None, start_background: bool
     app.state.ctx = ctx
 
     # ------------------------------------------------------------------ auth
-    nets = [ipaddress.ip_network(n, strict=False) for n in settings.trusted_networks]
-
-    def is_lan(request: Request) -> bool:
-        if request.headers.get("cf-connecting-ip"):
-            return False     # came through the Cloudflare tunnel
-        try:
-            ip = ipaddress.ip_address(request.client.host if request.client else "")
-        except ValueError:
-            return False
-        return ip.is_private or ip.is_loopback or any(ip in n for n in nets)
+    ctx.access = access = Access(settings, ctx.db)
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
-        path = request.url.path
-        if not path.startswith(PUBLIC_PREFIXES):
-            auth = request.headers.get("authorization", "")
-            ok_token = settings.api_token and auth == f"Bearer {settings.api_token}"
-            if not (ok_token or is_lan(request)):
-                return JSONResponse({"detail": "forbidden"}, status_code=403)
-        return await call_next(request)
+        no = access.refuse(request)
+        if no and no[0] == 401 and request.url.path == "/":
+            resp = RedirectResponse("/login", 303)
+        elif no:
+            resp = JSONResponse({"detail": no[1]}, status_code=no[0])
+        else:
+            resp = await call_next(request)
+        pages.security_headers(request, resp)
+        return resp
 
     def err(e: Exception, code: int = 400):
         raise HTTPException(code, str(e))
@@ -343,7 +336,11 @@ def create_app(settings=None, client=None, verifier=None, start_background: bool
                 "member_names": [names.get(m, m) for m in z["members"]], "default": bool(z["is_default"]),
                 "saved": bool(z["saved"]), "alexa_group_serial": z["alexa_group_serial"],
                 "ready_in": st["ready_in"], "state": st["state"], "session": st["session"],
-                "volume": st["volume"], "member_volumes": st.get("member_volumes", {}), "echo": bool(z.get("echo"))}
+                "volume": st["volume"], "member_volumes": st.get("member_volumes", {}), "echo": bool(z.get("echo")),
+                "quiet_since": None if st["session"] else (ctx.db.one(
+                    "SELECT MAX(stopped_at) AS at FROM sessions WHERE zone_id=?", (z["id"],)) or {}).get("at"),
+                # Play would carry on with what was on last. A phone (Spotify, AirPlay) has to start that itself.
+                "can_play": (ctx.db.get_setting(f"last_source:{z['id']}") or {}).get("type") in ("library", "radio")}
 
     @app.get("/api/zones")
     async def zones(all: bool = False):
@@ -451,6 +448,23 @@ def create_app(settings=None, client=None, verifier=None, start_background: bool
     @app.post("/api/zones/{zone_id}/volume")
     async def zone_volume(zone_id: int, body: dict = Body(...)):
         return await _do(ctx.player.set_volume(zone_id, int(body["level"]), body.get("member")))
+
+    @app.post("/api/zones/{zone_id}/volume/same")
+    async def zone_volume_same(zone_id: int):
+        return await _do(ctx.player.level_volumes(zone_id))
+
+    @app.post("/api/zones/{zone_id}/sleep")
+    async def zone_sleep(zone_id: int, body: dict = Body(...)):
+        """{"minutes": 30}, {"after": "album"}, {"after": "track"}, or {} for off."""
+        try:
+            mins = float(body["minutes"]) if body.get("minutes") is not None else None
+        except (TypeError, ValueError):
+            err(ValueError("minutes must be a number"))
+        return await _do(ctx.player.set_sleep(zone_id, mins, body.get("after")))
+
+    @app.get("/api/recent")
+    async def recent(limit: int = 6):
+        return store.recent_plays(ctx.db, max(1, min(limit, 50)))
 
     @app.get("/api/zones/{zone_id}/queue")
     async def zone_queue(zone_id: int):
@@ -605,9 +619,7 @@ def create_app(settings=None, client=None, verifier=None, start_background: bool
 
     # ------------------------------------------------------------------ hooks (librespot/shairport)
     @app.post("/api/hooks/{kind}/{zone_id}")
-    async def hook(kind: str, zone_id: int, request: Request, body: dict = Body(...)):
-        if request.client and request.client.host not in ("127.0.0.1", "::1") and not is_lan(request):
-            raise HTTPException(403)
+    async def hook(kind: str, zone_id: int, body: dict = Body(...)):
         if kind not in ("spotify", "airplay"):
             raise HTTPException(404)
         log.info("hook %s zone %s: %s", kind, zone_id, body.get("event"))
@@ -749,11 +761,8 @@ def create_app(settings=None, client=None, verifier=None, start_background: bool
         return JSONResponse(resp)
 
     # ------------------------------------------------------------------ web UI
+    pages.add(app, ctx)
     app.mount("/static", StaticFiles(directory=WEB), name="static")
-
-    @app.get("/")
-    async def index():
-        return FileResponse(WEB / "index.html", headers={"Cache-Control": "no-cache"})
 
     return app
 

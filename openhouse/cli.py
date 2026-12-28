@@ -84,6 +84,7 @@ def main() -> None:
     p = argparse.ArgumentParser(prog="oh", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("status")
+    sub.add_parser("reset-login", help="forget the password (run it on the server)")
     sub.add_parser("devices")
     sub.add_parser("zones")
     s = sub.add_parser("zone-add")
@@ -132,6 +133,9 @@ def main() -> None:
         for sess in st["sessions"]:
             print(f"session {sess['id'][:8]} zone={sess['zone_id']} {sess['state']} clients={sess['clients']} "
                   f"{(sess.get('source') or {}).get('type')}{' ERROR ' + sess['error'] if sess.get('error') else ''}")
+    elif a.cmd == "reset-login":
+        api("POST", "/api/access/reset")
+        print("Password forgotten. Pages are open at home again: set a new one in Settings.")
     elif a.cmd == "devices":
         d = api("GET", "/api/devices")
         for s_ in d["speakers"]:

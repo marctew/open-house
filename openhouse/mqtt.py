@@ -10,14 +10,21 @@ import asyncio
 import json
 import logging
 import re
+from datetime import datetime, timezone
 
 log = logging.getLogger("openhouse.mqtt")
 
 LIBRARY_OPTION = "Library (last played)"
+SLEEP = {"Off": {}, "15 minutes": {"minutes": 15}, "30 minutes": {"minutes": 30}, "1 hour": {"minutes": 60},
+         "End of album": {"after": "album"}, "End of song": {"after": "track"}}
 
 
 def _slug(s: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", s.lower()).strip("_") or "zone"
+
+
+def _iso(ts: float | None) -> str | None:
+    return datetime.fromtimestamp(ts, timezone.utc).isoformat(timespec="seconds") if ts else None
 
 
 class MqttBridge:
@@ -27,12 +34,13 @@ class MqttBridge:
         self.p = settings.mqtt_prefix
         self.client = None
         self._zone_ids: set[int] = set()
+        self.base = settings.lan_base_url()          # links and artwork need an address other machines can open
 
     # ---- helpers -------------------------------------------------------------
     @property
     def device(self) -> dict:
         return {"identifiers": ["open_house"], "name": "Open House", "manufacturer": "marctew",
-                "model": "Open House", "configuration_url": f"http://{self.s.host}:{self.s.port}/"}
+                "model": "Open House", "configuration_url": f"{self.base}/"}
 
     def _source_options(self, zone_id: int) -> list[str]:
         opts = [LIBRARY_OPTION] + [r["name"] for r in self.ctx.db.all("SELECT name FROM stations ORDER BY sort, name")]
@@ -42,6 +50,16 @@ class MqttBridge:
         if avail["airplay"]:
             opts.append("AirPlay")
         return opts
+
+    @staticmethod
+    def _sleep_option(sleep: dict | None) -> str:
+        if not sleep:
+            return "Off"
+        for name, v in SLEEP.items():
+            if v and all(sleep.get(k) == x for k, x in v.items()):
+                return name
+        return "1 hour" if (sleep.get("left") or 0) > 45 * 60 else "30 minutes" if sleep.get("left", 0) > 1200 \
+            else "15 minutes"                                # a length only the API can set: the nearest
 
     async def _pub(self, topic: str, payload, retain: bool = True) -> None:
         if self.client is None:
@@ -66,7 +84,7 @@ class MqttBridge:
         zones = self.ctx.db.zones(saved_only=True, echo=False)   # Echo zones: HA integration only
         current = {z["id"] for z in zones}
         for zid in self._zone_ids - current:          # removed zones: clear their entities
-            for comp, obj in (("select", "source"), ("button", "play"), ("button", "stop"), ("button", "next"),
+            for comp, obj in (("select", "source"), ("select", "sleep"), ("button", "play"), ("button", "stop"), ("button", "next"),
                               ("button", "previous"), ("number", "volume"), ("sensor", "now_playing"),
                               ("binary_sensor", "playing")):
                 await self._pub(f"{dp}/{comp}/open_house_z{zid}/{obj}/config", "")
@@ -85,6 +103,11 @@ class MqttBridge:
                 "command_topic": f"{base}/cmd/source", "state_topic": f"{base}/state",
                 "value_template": "{{ value_json.source_option | default('') }}",
                 "options": self._source_options(zid), "icon": "mdi:music-box-multiple", **common})
+            await self._pub(f"{dp}/select/{node}/sleep/config", {
+                "name": f"{name} stop in", "unique_id": uid("sleep"), "object_id": uid("sleep"),
+                "command_topic": f"{base}/cmd/sleep", "state_topic": f"{base}/state",
+                "value_template": "{{ value_json.sleep_option | default('Off') }}", "options": list(SLEEP),
+                "icon": "mdi:sleep", **common})
             for act, icon in (("play", "mdi:play"), ("stop", "mdi:stop"), ("next", "mdi:skip-next"),
                               ("previous", "mdi:skip-previous")):
                 await self._pub(f"{dp}/button/{node}/{act}/config", {
@@ -113,7 +136,7 @@ class MqttBridge:
         np = src.get("now_playing") or {}
         art = np.get("art")
         if art and art.startswith("/"):
-            art = f"http://{self.s.host}:{self.s.port}{art}"
+            art = f"{self.base}{art}"
         option = None
         if src.get("type") == "library":
             option = LIBRARY_OPTION
@@ -127,7 +150,9 @@ class MqttBridge:
             "zone": st.get("name"), "state": st["state"], "playing": st["state"] == "playing",
             "title": np.get("title"), "artist": np.get("artist"), "album": np.get("album"),
             "entity_picture": art, "volume": st.get("volume") or 0, "source": src.get("type"),
-            "source_option": option, "error": sess.get("error"), "members": st.get("members")})
+            "source_option": option, "sleep_option": self._sleep_option(sess.get("sleep")),
+            "sleep_at": _iso((sess.get("sleep") or {}).get("at")), "error": sess.get("error"),
+            "members": st.get("members")})
 
     # ---- commands -------------------------------------------------------------
     async def handle(self, topic: str, payload: str) -> None:
@@ -147,6 +172,11 @@ class MqttBridge:
                 await pl.previous(zid)
             elif cmd == "pause":
                 await pl.pause(zid)
+            elif cmd == "sleep":
+                if payload not in SLEEP:
+                    raise ValueError(f"unknown option {payload!r}")
+                if SLEEP[payload] or zid in pl.by_zone:      # "Off" with nothing playing is already so
+                    await pl.set_sleep(zid, **SLEEP[payload])
             elif cmd == "volume":
                 await pl.set_volume(zid, int(float(payload)))
             elif cmd == "source":

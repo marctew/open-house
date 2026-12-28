@@ -132,3 +132,12 @@ def test_airplay2_conf(settings, tmp_path):
     settings.airplay_version = "1"
     a = m._argv("airplay", {"id": 4, "name": "Lounge"})
     assert a[0] == settings.shairport_bin and "airplay_device_id_offset" not in (tmp_path / "shairport" / "4.conf").read_text()
+
+
+def test_recent_sleep_and_level(settings, fake):
+    with client(settings, fake) as c:
+        assert c.get("/api/recent").json() == []
+        z = c.post("/api/zones", json={"name": "Snug", "members": ["G8M2DB054237065H"]}).json()["id"]
+        assert c.post(f"/api/zones/{z}/sleep", json={"minutes": 15}).status_code == 400      # nothing playing
+        assert c.post(f"/api/zones/{z}/sleep", json={"minutes": "soon"}).status_code == 400
+        assert c.post(f"/api/zones/{z}/volume/same").status_code == 400                      # no volume known yet

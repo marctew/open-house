@@ -26,6 +26,8 @@ class Queue:
         self.pos = start if self.items else -1
         self.shuffle = False
         self.repeat = "off"     # off | all | one
+        self.until = None       # sleep timer: None | "album" (stop when the album ends) | "track"
+        self.stopped_before: int | None = None      # where the sleep timer stopped short: play carries on from here
         self.version = 0        # bumps on every change, so a pre-opened decoder can be discarded
 
     # ---- views -----------------------------------------------------------
@@ -46,6 +48,12 @@ class Queue:
 
     # ---- moves -----------------------------------------------------------
     def _next_index(self) -> int | None:
+        if self.until:                          # the sleep timer beats repeat
+            i, cur = self.pos + 1, self.current()
+            if self.until == "track" or not cur or i >= len(self.order):
+                return None
+            album = cur.get("album_id")
+            return i if album and self.items[self.order[i]].get("album_id") == album else None
         if self.repeat == "one" and self.current():
             return self.pos
         if self.pos + 1 < len(self.order):
@@ -56,8 +64,21 @@ class Queue:
 
     def advance(self) -> dict | None:
         i = self._next_index()
+        if i is None and self.until and self.pos + 1 < len(self.order):
+            self.stopped_before = self.pos + 1
         self.pos = i if i is not None else len(self.order)
         return self.current()
+
+    def stop_after(self, until: str | None) -> None:
+        if until != self.until:
+            self.until = until
+            self.version += 1                   # so a next track that's already open is dropped
+
+    def album_goes_on(self) -> bool:
+        """Is there more of the current track's album straight after it?"""
+        i, cur = self.pos + 1, self.current()
+        return bool(cur and cur.get("album_id") and i < len(self.order)
+                    and self.items[self.order[i]].get("album_id") == cur["album_id"])
 
     def skip(self) -> dict | None:
         """User skip: ignores repeat-one."""
@@ -329,4 +350,5 @@ class LibrarySource(Source):
         q = self.queue
         return {"type": self.kind, "now_playing": self.now_playing(),
                 "queue": {"position": q.pos, "length": len(q.order), "shuffle": q.shuffle, "repeat": q.repeat,
-                          "version": q.version}}
+                          "version": q.version, "album_goes_on": q.album_goes_on(),
+                          "next": (nt := q.peek_next()) and {"title": nt.get("title"), "artist": nt.get("artist")}}}

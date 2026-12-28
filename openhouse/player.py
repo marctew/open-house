@@ -25,6 +25,7 @@ log = logging.getLogger("openhouse.player")
 IDLE_STOP_SECS = 120          # queue ran out: stop the zone after this long
 RELAUNCH_MAX = 3              # watchdog: max relaunches ...
 RELAUNCH_WINDOW = 300         # ... per 5 minutes
+SLEEP_DRAIN_SECS = 12         # sleep at the end of an album: let the Echos play out what they've buffered
 RESUME_MAX_AGE = 600          # only resume after a restart (deploy, crash), not a reboot hours later
 CAST_VOLUME_SETTLE = 1.0      # the phone slider must be still this long before we send it
 CAST_VOLUME_MIN_GAP = 1.5     # between Alexa volume calls from a phone
@@ -54,6 +55,7 @@ class Session:
         self.encoder = Encoder(self.id[:8], fmt)
         self.hub = Hub(self.id[:8], self.encoder.feed)
         self.timers: dict[str, asyncio.Task] = {}
+        self.sleep: dict | None = None               # {"at": when} or {"after": "album" | "track"}
 
     async def start(self) -> None:
         await self.encoder.start()
@@ -67,8 +69,10 @@ class Session:
         return f"oh.{self.id}.{uuid.uuid4().hex[:8]}"
 
     def cancel_timer(self, name: str) -> None:
+        """Never the timer we're running in: one that stops the zone closes the session, and cancelling itself there
+        would leave the stop half done."""
         t = self.timers.pop(name, None)
-        if t and not t.done():
+        if t and not t.done() and t is not asyncio.current_task():
             t.cancel()
 
     def set_timer(self, name: str, coro) -> None:
@@ -85,7 +89,13 @@ class Session:
         src = self.source.state() if self.source else None
         return {"id": self.id, "zone_id": self.zone and self.zone["id"], "state": self.state,
                 "error": self.error, "clients": self.clients, "source": src,
-                "player_device_id": self.player_device_id, "stalls": self.hub.stalls}
+                "player_device_id": self.player_device_id, "stalls": self.hub.stalls, "sleep": self.sleep_info()}
+
+    def sleep_info(self) -> dict | None:
+        if self.sleep and "at" in self.sleep:
+            return {"at": self.sleep["at"], "left": max(0, round(self.sleep["at"] - time.time())),
+                    "minutes": self.sleep.get("minutes")}
+        return self.sleep
 
 
 def session_id_from_token(token: str | None) -> str | None:
@@ -211,7 +221,7 @@ class Player:
             items = src.queue.as_list()
             if not items:
                 return None
-            cur = next((n for n, it in enumerate(items) if it.get("current")), 0)
+            cur = next((n for n, it in enumerate(items) if it.get("current")), src.queue.stopped_before or 0)
             return {"type": "library", "track_ids": [it["id"] for it in items], "start": cur,
                     "repeat": src.queue.repeat}
         if sess.zone and getattr(src, "kind", None) == "radio":
@@ -225,7 +235,8 @@ class Player:
             if sess.zone and sess.state in ("playing", "launching", "idle"):
                 spec = self.snapshot(sess)
                 if spec:
-                    zones.append({"zone_id": sess.zone["id"], "spec": spec})
+                    sleep = getattr(sess, "sleep", None)
+                    zones.append({"zone_id": sess.zone["id"], "spec": spec, **({"sleep": sleep} if sleep else {})})
                     if spec["type"] == "library":
                         self.db.set_setting(f"queue:{sess.zone['id']}", spec)
         self.db.set_setting("resume", {"at": time.time(), "zones": zones})
@@ -243,6 +254,7 @@ class Player:
             try:
                 log.info("resuming zone %s after restart", z["zone_id"])
                 await self.play(z["zone_id"], z["spec"])
+                self._sleep_again(z["zone_id"], z.get("sleep"))
             except Exception as e:
                 log.warning("resume zone %s failed: %s", z["zone_id"], e)
 
@@ -271,6 +283,9 @@ class Player:
         if spec.get("type") == "library":
             self.db.set_setting(f"last_library:{zone_id}", saved)   # HA "Library (last played)"
             self.db.set_setting(f"queue:{zone_id}", None)           # a newer play beats the restart snapshot
+        what = store.played(self.db, spec)
+        if what:
+            store.remember_play(self.db, what, zone_id)
         if sess and sess.state in ("launching", "playing", "idle"):
             await self._set_source(sess, source)
             sess.state = "playing" if sess.state == "idle" else sess.state
@@ -320,6 +335,10 @@ class Player:
 
     async def _set_source(self, sess: Session, source) -> None:
         sess.source = source
+        if sess.sleep and "after" in sess.sleep:      # "end of the album" was about what's just been replaced ...
+            q = getattr(source, "queue", None)
+            if q is None or q.until != sess.sleep["after"]:       # ... unless it's the same queue starting again
+                sess.sleep = None
         self._attach_library_hooks(sess)
         # on-demand start (4.3): library sources start pulling when the Echo connects
         sess.hub.pulling = source.live or sess.clients > 0
@@ -435,7 +454,6 @@ class Player:
         await asyncio.sleep(after)
         if sess.state != "paused" or self.by_zone.get(zone_id) is not sess:
             return
-        sess.timers.pop("pause_stop", None)      # stop() closes the session's timers: not this one
         spec = self.snapshot(sess)
         if spec:
             self.db.set_setting(f"last_source:{zone_id}", spec)
@@ -572,12 +590,85 @@ class Player:
                 log.warning("volume for zone %s failed: %s", zone_id, e)
                 self.events.error("volume", str(e), zone=zone.get("name"))
 
+    async def level_volumes(self, zone_id: int) -> dict:
+        """Make every Echo in the zone the same volume as the zone, forgetting the balance between them."""
+        zone = self.zone(zone_id)
+        level = self.zone_state(zone_id)["volume"]
+        if level is None:
+            raise PlayError("set a volume first")
+        self.db.set_setting(f"balance:{zone_id}", {m: [100, 100, self.db.get_setting(f"vol:{m}")]
+                                                   for m in zone["members"]})
+        return await self.set_volume(zone_id, level)
+
+    # ================================================================= sleep timer
+    async def set_sleep(self, zone_id: int, minutes: float | None = None, after: str | None = None) -> dict:
+        """Stop the zone in `minutes`, or `after` this "album" or "track". Neither turns the timer off."""
+        sess = self.by_zone.get(zone_id)
+        self.zone(zone_id)
+        if not sess or sess.state in ("stopped", "failed"):
+            raise PlayError("nothing is playing here")
+        queue = sess.source.queue if isinstance(sess.source, LibrarySource) else None
+        if after and queue is None:
+            raise PlayError("only music from the library has an end to stop at")
+        if after and after not in ("album", "track"):
+            raise PlayError("after must be album or track")
+        if minutes is not None and not 0 < minutes <= 24 * 60:
+            raise PlayError("minutes must be between 1 and 1440")
+        sess.cancel_timer("sleep")
+        sess.sleep = None
+        if queue is not None:
+            queue.stop_after(after if minutes is None else None)
+        if minutes is not None:
+            self._sleep_at(sess, time.time() + minutes * 60, minutes)
+        elif after:
+            sess.sleep = {"after": after}
+        self._emit(sess)
+        return self.zone_state(zone_id)
+
+    def _sleep_at(self, sess: Session, at: float, minutes: float | None = None) -> None:
+        sess.sleep = {"at": at, "minutes": minutes}
+        sess.set_timer("sleep", self._sleep_timer(sess, at))
+
+    async def _sleep_timer(self, sess: Session, at: float) -> None:
+        await asyncio.sleep(max(0.0, at - time.time()))
+        zone_id = sess.zone and sess.zone["id"]
+        if zone_id is None or self.by_zone.get(zone_id) is not sess:
+            return
+        await self._sleep_now(sess)
+
+    async def _sleep_now(self, sess: Session) -> None:
+        spec = self.snapshot(sess)
+        if spec:                                 # play carries on from here tomorrow
+            self.db.set_setting(f"last_source:{sess.zone['id']}", spec)
+        log.info("zone %s: sleep timer, stopping", sess.zone["name"])
+        await self.stop(sess.zone["id"])
+
+    def _sleep_again(self, zone_id: int, sleep: dict | None) -> None:
+        """After a restart: a timer set before it still counts."""
+        sess = self.by_zone.get(zone_id)
+        if not (sess and sleep and sess.zone):
+            return
+        if "at" in sleep:
+            self._sleep_at(sess, sleep["at"], sleep.get("minutes"))
+        elif isinstance(sess.source, LibrarySource):
+            sess.source.queue.stop_after(sleep["after"])
+            sess.sleep = dict(sleep)
+        self._emit(sess)
+
     # ================================================================= source end / idle
     def _on_source_end(self, sess: Session) -> None:
         if sess.state != "playing":
             return
         sess.state = "idle"
         self._emit(sess)
+
+        if sess.sleep and "after" in sess.sleep and sess.zone:
+            async def sleep_stop():
+                await asyncio.sleep(SLEEP_DRAIN_SECS)
+                if sess.state == "idle" and self.by_zone.get(sess.zone["id"]) is sess:
+                    await self._sleep_now(sess)
+            sess.set_timer("idle", sleep_stop())
+            return
 
         async def idle_stop():
             await asyncio.sleep(IDLE_STOP_SECS)
@@ -647,6 +738,9 @@ class Player:
             source = await self._build_source(spec, zone)
         except PlayError:
             return None
+        what = store.played(self.db, spec)
+        if what:
+            store.remember_play(self.db, what, zone and zone["id"])
         # A voice launch plays wherever Alexa routed it; we don't drive Alexa here.
         sess = await self._new_session(zone if zone and zone["id"] not in self.by_zone else None, source)
         sess.state = "launching"

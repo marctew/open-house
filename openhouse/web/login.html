@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en-GB" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#090b11">
+<script src="/static/theme.js"></script>
+<title>Sign in | Open House</title>
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="icon" href="/static/favicon.ico" sizes="32x32">
+<link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="Open House">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="/static/manifest.json">
+<link rel="stylesheet" href="/static/design/uniform.css">
+<link rel="stylesheet" href="/static/style.css">
+<script src="/static/login.js" defer></script>
+</head>
+<body class="du-signin">
+<main class="card card-pad stack">
+  <div class="du-signin-brand"><img src="/static/icon.svg" alt=""><span>Open <span class="brand-gradient">House</span></span></div>
+  <form class="stack" data-login>
+    <div class="banner banner-danger" role="alert" data-error hidden></div>
+    <div class="field">
+      <label class="label" for="password">Password</label>
+      <input class="input" type="password" id="password" name="password" autocomplete="current-password" required autofocus>
+    </div>
+    <button type="submit" class="btn btn-primary">Sign in</button>
+  </form>
+</main>
+</body>
+</html>

@@ -30,3 +30,30 @@ async def test_an_encoder_nobody_reads_closes():
         e.proc.stdin.write(bytes(range(256)) * 690)
     await asyncio.sleep(1)
     await asyncio.wait_for(e.close(), 3)
+
+
+async def test_an_idle_zone_stops_all_the_way(settings, db, events, monkeypatch):
+    """Two minutes after the queue runs out the zone stops itself. The timer doing it belongs to the session it's
+    closing, so it must not cancel itself half way: that left ffmpeg running and the Echo's own group not put back."""
+    from openhouse import player as mod
+    from openhouse.player import Player, Session
+
+    from .test_play_again import Bridge, Quiet
+
+    monkeypatch.setattr(mod, "IDLE_STOP_SECS", 0.05)
+    bridge = Bridge()
+    p = Player(settings, db, events, bridge)
+    z = db.upsert_zone("Kitchen", ["S1"])
+    closed = []
+    sess = Session(z, "mp3", "https://oh.test")
+    sess.source, sess.state = Quiet(), "playing"
+
+    async def shut():
+        await asyncio.sleep(0.01)
+        closed.append(True)
+    sess.encoder.close = shut
+    p.sessions[sess.id] = p.by_zone[z["id"]] = sess
+    p._on_source_end(sess)
+    await asyncio.sleep(0.3)
+    assert bridge.calls == ["stop", "restore"] and closed == [True]
+    assert p.zone_state(z["id"])["state"] == "stopped"

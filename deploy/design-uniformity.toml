@@ -1,0 +1,23 @@
+# /etc/design-uniformity/openhouse.toml on the Open House LXC (APP-STANDARD section 7). A copy, kept here for reference.
+app = "Open House"
+repo = "/opt/openhouse/app"
+state_dir = "/opt/openhouse/data/design"
+channel = "stable"
+deploy = "scripts/update.sh --if-idle"     # never cuts music short
+health = "http://127.0.0.1:8790/healthz"
+
+# The web app is one page with no templates, so there are no partials or macros here. du_flask.py and du_web.py are used
+# for their plain helpers (openhouse/api/access.py and pages.py): the server itself is FastAPI.
+[files]
+"css/uniform.css" = "openhouse/web/design/uniform.css"
+"glyphs/icons.svg" = "openhouse/web/design/icons.svg"
+"js/design-card.js" = "openhouse/web/design/design-card.js"
+"js/toast.js" = "openhouse/web/design/toast.js"
+"js/confirm.js" = "openhouse/web/design/confirm.js"
+"js/scroll-fade.js" = "openhouse/web/design/scroll-fade.js"
+"js/sidebar.js" = "openhouse/web/design/sidebar.js"
+"tools/du_flask.py" = "openhouse/du_flask.py"
+"tools/du_web.py" = "openhouse/du_web.py"
+"DESIGN-SPEC.md" = "docs/design/DESIGN-SPEC.md"
+"APP-STANDARD.md" = "docs/design/APP-STANDARD.md"
+"PWA-ICONS.md" = "docs/design/PWA-ICONS.md"

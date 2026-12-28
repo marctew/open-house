@@ -77,6 +77,14 @@ CREATE TABLE IF NOT EXISTS stations (
   id INTEGER PRIMARY KEY, name TEXT UNIQUE, url TEXT NOT NULL, logo TEXT, codec TEXT,
   sort INTEGER DEFAULT 0
 );
+
+-- Home's "Play again": the last time each album, playlist and station was started, and where
+CREATE TABLE IF NOT EXISTS plays (
+  kind TEXT NOT NULL, ref INTEGER NOT NULL, zone_id INTEGER, at REAL NOT NULL, PRIMARY KEY (kind, ref)
+);
+
+-- Signed-in browsers. Only a hash of each cookie is kept.
+CREATE TABLE IF NOT EXISTS logins (hash TEXT PRIMARY KEY, created_at REAL, seen_at REAL);
 """
 
 SEED_STATIONS = [

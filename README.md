@@ -42,7 +42,10 @@ openhouse/
   api/app.py           REST, SSE, /stream, /skill, /art, web UI
   mqtt.py              Home Assistant MQTT discovery
   cli.py               `oh` command line
-  web/                 the web UI (plain HTML/CSS/JS)
+  api/access.py        who gets in: home, the password, tokens, nothing from outside
+  api/pages.py         the page itself, signing in, About, the design updater's card
+  web/                 the web UI (plain HTML/CSS/JS, no build step)
+  web/design/          Design Uniformity: colours, parts and icons shared with the other apps. Don't edit these
 tests/                 pytest: fake Alexa that behaves like the spike's findings
 custom_components/open_house/   Home Assistant integration (Marketplace/HACS), see docs/home-assistant.md
 tests_ha/              its tests, run inside Home Assistant's test harness
@@ -64,7 +67,25 @@ root service on ports 319/320, so it runs directly on the LXC.
 
 **Public exposure:** the Cloudflare tunnel must forward only `/stream/*`, `/skill`, `/art/*`,
 `/static/art.png` and `/healthz`. The API also refuses anything that arrives through the tunnel
-(it has a `cf-connecting-ip` header) unless it carries `Authorization: Bearer $API_TOKEN`.
+(from `OPENHOUSE_TUNNEL_PEER`, or with any Cloudflare header) unless it carries `Authorization: Bearer <token>`.
+The web pages never open from outside, with or without a password.
+
+## Signing in
+
+At home the pages are open until you say otherwise. In Settings → Signing in you can set a password, choose
+"Ask for the password at home", and make a token for Home Assistant and scripts (they need one once the password is
+asked for). A sign-in lasts 90 days on that browser. Five wrong passwords in 15 minutes and that address has to wait.
+Forgotten it? Run `oh reset-login` on the server.
+
+## Updating
+
+```bash
+scripts/update.sh --pull      # refuses while something is playing; --force stops it, and it carries on afterwards
+```
+
+It installs anything new, runs the tests (pretend Alexa, no sound), restarts and waits for `/healthz`.
+The look comes from [Design Uniformity](https://github.com/marctew/design-uniformity). Its updater runs on the host
+from `deploy/design-uniformity.toml`, and Settings → Design system shows what's in and can roll it back.
 
 ## CLI
 
@@ -87,7 +108,8 @@ the media browser: see [`docs/home-assistant.md`](docs/home-assistant.md). The M
 alongside it.
 
 Set `MQTT_HOST` (and the user and password). Each saved zone gets `select.open_house_<zone>_source`,
-`button.…_play/_stop/_next/_previous`, `number.…_volume`, `sensor.…_now_playing` (title, artist, album and
+`button.…_play/_stop/_next/_previous`, `number.…_volume`, `select.…_sleep` (15 minutes to 1 hour, or the end of
+the album or song), `sensor.…_now_playing` (title, artist, album and
 `entity_picture` as attributes) and `binary_sensor.…_playing`. There are also
 `binary_sensor.open_house_alexa_connected` and `sensor.open_house_last_error`. For scripts, publishing a full
 source spec as JSON to `openhouse/zone/<id>/cmd/play_json` plays it. There's a ready-made Mushroom card in
@@ -104,8 +126,8 @@ switches to radio and stops, printing timings. **It plays audio.** The API refer
 |---|---|---|
 | 1 | Trigger Echo | `Gaming Room Echo`, in the `TestGroup` room group. A dedicated "Open House" room group holding only the trigger is cleaner. |
 | 2 | Invocation name | Still "house stream" (`TRIGGER_PHRASE="open house stream"`). Rename in the console, then update `.env`. |
-| 3 | Default zone | None. A voice launch with no zone plays the last source, or the first radio station. Set one with ★ in Zones. |
-| 4 | Saved zones | None pre-created. Make them in the UI or with `oh zone-add`. "Prepare now" creates the music group ahead of time. |
+| 3 | Default zone | None. A voice launch with no zone plays the last source, or the first radio station. Set one from its menu in Zones. |
+| 4 | Saved zones | None pre-created. Make them in the UI or with `oh zone-add`. "Get it ready now" creates the music group ahead of time. |
 | 5 | Spotify | One Connect device per saved zone ("Open House – Kitchen"). Off until librespot is installed (`SPOTIFY_ENABLED`). |
 | 6 | Radio | BBC 6 Music, Radio 2 and Radio 4 seeded. Add more in the UI. |
 | 7 | Restore policy | `on_stop` (proven safe). `after_launch` is ready once Phase 0 #1 confirms a mid-play restore is harmless. |

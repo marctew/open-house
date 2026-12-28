@@ -21,7 +21,7 @@ def main() -> None:
                 loop.call_soon_threadsafe(ctx.begin_shutdown)
             super().handle_exit(sig, frame)
 
-    cfg = uvicorn.Config(app, host=s.host, port=s.port, proxy_headers=True, forwarded_allow_ips="*",
+    cfg = uvicorn.Config(app, host=s.host, port=s.port, proxy_headers=False,   # access.py needs the real peer
                          log_level="info", access_log=False, timeout_graceful_shutdown=5)
     Server(cfg).run()
 

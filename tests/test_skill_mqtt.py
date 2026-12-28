@@ -97,3 +97,38 @@ async def test_mqtt_discovery_and_commands(settings, fake):
     await m.handle(f"openhouse/zone/{z['id']}/cmd/volume", "42")
     await asyncio.sleep(0.05)                       # zone volume goes to Amazon in the background
     assert ("volume", "G8M2DB054237065H", 42) in fake.calls
+
+
+async def test_mqtt_sleep_timer(settings, fake, music):
+    from openhouse.library.indexer import Indexer
+    settings.mqtt_host = "127.0.0.1"
+    app = create_app(settings, client=fake, start_background=False)
+    ctx = app.state.ctx
+    Indexer(ctx.db, music).scan()
+    await ctx.bridge.refresh()
+    z = ctx.db.upsert_zone("Kitchen", ["G8M2DB054237065H"])["id"]
+    m = MqttBridge(settings, ctx)
+    m.client = FakeMqtt()
+    await m.discovery()
+    pub = m.client.pub
+    cfg = json.loads(pub[f"homeassistant/select/open_house_z{z}/sleep/config"])
+    assert cfg["options"] == ["Off", "15 minutes", "30 minutes", "1 hour", "End of album", "End of song"]
+    assert "0.0.0.0" not in cfg["device"]["configuration_url"]
+    topic, state = f"openhouse/zone/{z}/cmd/sleep", f"openhouse/zone/{z}/state"
+    await m.handle(topic, "Off")                                   # nothing playing: no fuss
+    assert ctx.events.last_error is None
+    try:
+        await ctx.player.play(z, {"type": "library", "album_id": 1})
+        for option in ("30 minutes", "End of album", "Off"):
+            await m.handle(topic, option)
+            await m.publish_zone(z)
+            st = json.loads(pub[state])
+            assert st["sleep_option"] == option and bool(st["sleep_at"]) == (option == "30 minutes")
+        await m.handle(topic, "a week")
+        assert "a week" in ctx.events.last_error["message"]
+        # the zone goes: so does its entity
+        ctx.db.exec("DELETE FROM zones WHERE id=?", (z,))
+        await m.discovery()
+        assert pub[f"homeassistant/select/open_house_z{z}/sleep/config"] == ""
+    finally:
+        await ctx.player.close()

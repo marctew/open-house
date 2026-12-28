@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import time
 
 TRACK_COLS = ("t.id, t.path, t.title, t.artist, t.album_artist, t.album, t.album_id, t.artist_id, "
               "t.track_no, t.disc_no, t.year, t.duration")
@@ -121,6 +122,42 @@ def album(db, album_id: int) -> dict | None:
         a["tracks"] = album_tracks(db, album_id)
         a["duration"] = sum(t["duration"] or 0 for t in a["tracks"])
     return a
+
+
+def played(db, spec: dict) -> tuple[str, int] | None:
+    """The album, playlist or station a play spec starts, if it starts one."""
+    for kind, key in (("album", "album_id"), ("playlist", "playlist_id"), ("station", "station_id")):
+        if spec.get(key) is not None:
+            return kind, int(spec[key])
+    return None
+
+
+def remember_play(db, what: tuple[str, int], zone_id: int | None) -> None:
+    db.exec("INSERT INTO plays(kind, ref, zone_id, at) VALUES (?,?,?,?) ON CONFLICT(kind, ref) DO UPDATE "
+            "SET zone_id=excluded.zone_id, at=excluded.at", (*what, zone_id, time.time()))
+
+
+def recent_plays(db, limit: int = 6) -> list[dict]:
+    """The last things played that still exist, newest first, each with a spec that plays it again."""
+    rows = db.all("""
+        SELECT p.kind, p.ref, p.at, z.id AS zone_id, z.name AS zone, COALESCE(a.title, l.name, s.name) AS title,
+               ar.name AS artist, s.logo AS logo,
+               (SELECT COUNT(*) FROM playlist_items i WHERE i.playlist_id=l.id) AS tracks
+        FROM plays p LEFT JOIN zones z ON z.id=p.zone_id
+        LEFT JOIN albums a ON p.kind='album' AND a.id=p.ref LEFT JOIN artists ar ON ar.id=a.artist_id
+        LEFT JOIN playlists l ON p.kind='playlist' AND l.id=p.ref
+        LEFT JOIN stations s ON p.kind='station' AND s.id=p.ref
+        WHERE COALESCE(a.id, l.id, s.id) IS NOT NULL AND (p.kind<>'playlist' OR tracks>0) ORDER BY p.at DESC LIMIT ?""", (limit,))
+    out = []
+    for r in rows:
+        kind, ref = r["kind"], r["ref"]
+        out.append({"kind": kind, "id": ref, "title": r["title"], "artist": r["artist"], "at": r["at"],
+                    "zone_id": r["zone_id"], "zone": r["zone"],
+                    "tracks": r["tracks"] if kind == "playlist" else None,
+                    "art": f"/art/album/{ref}" if kind == "album" else r["logo"],
+                    "source": {"type": "radio", "station_id": ref} if kind == "station"
+                    else {"type": "library", f"{kind}_id": ref}})
+    return out
 
 
 def stats(db) -> dict:

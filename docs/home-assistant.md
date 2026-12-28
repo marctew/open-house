@@ -22,7 +22,7 @@ To install by hand instead, copy `custom_components/open_house/` into `/config/c
 | Field | What |
 |---|---|
 | Server URL | Where Open House listens. Defaults to `http://192.168.4.103:8790`. |
-| API token | Leave blank if Home Assistant is on the LAN (Open House trusts private addresses). Otherwise the `API_TOKEN` from Open House's `.env`. |
+| API token | Leave blank at home, unless Open House is set to ask for its password there. Then make one in Open House: Settings → Signing in → Make a Home Assistant token. |
 
 The form checks the server answers `/api/v1/meta` and that `/api/zones` accepts the token. There's no YAML
 configuration. If Open House later refuses the token (HTTP 401/403), Home Assistant shows a **Re-authenticate**
