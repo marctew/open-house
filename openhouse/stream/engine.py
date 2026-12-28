@@ -13,6 +13,8 @@ import collections
 import logging
 from typing import Callable
 
+from ..proc import end
+
 log = logging.getLogger("openhouse.stream")
 
 RATE = 44100
@@ -238,6 +240,4 @@ class Encoder:
                 t.cancel()
         for q in list(self._listeners):
             q.put_nowait(b"")
-        if self.proc and self.proc.returncode is None:
-            self.proc.kill()
-            await self.proc.wait()
+        await end(self.proc)

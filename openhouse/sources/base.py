@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import logging
 
+from ..proc import end
 from ..stream.engine import CHANNELS, PCM_ARGS, RATE
 
 log = logging.getLogger("openhouse.sources")
@@ -84,9 +85,4 @@ class FfmpegDecoder:
         return self.seek + self.bytes_read / (RATE * CHANNELS * 2)
 
     async def close(self) -> None:
-        if self.proc and self.proc.returncode is None:
-            try:
-                self.proc.kill()
-            except ProcessLookupError:
-                pass
-            await self.proc.wait()
+        await end(self.proc)

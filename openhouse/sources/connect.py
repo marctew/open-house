@@ -16,6 +16,7 @@ import shlex
 import shutil
 import sys
 
+from ..proc import end
 from .airplay_meta import MetaParser, MetaPipe
 from .base import Source
 
@@ -110,9 +111,7 @@ class Receiver:
         for t in (self.task, self._watch):
             if t:
                 t.cancel()
-        if self.proc and self.proc.returncode is None:
-            self.proc.kill()
-            await self.proc.wait()
+        await end(self.proc)
 
 
 class ReceiverSource(Source):
